@@ -831,26 +831,26 @@ namespace Plugin
 			static RE::NiAVObject* thunk(RE::BGSArtObject* a_self, RE::TESObjectREFR* a_ref, std::uintptr_t a_arg)
 			{
 				auto* copy = func(a_self, a_ref, a_arg);
-				if (copy && gReady) {
-					const FrameCost::Scope cost{ 2, "a model copied (each art object copied)" };
-					Guarded("a new ward copy", [a_self, copy]() {
-						if (const auto art = gArtOf.find(a_self); art != gArtOf.end()) {
-							bool stale = false;
-							{
-								std::scoped_lock l{ gLock };
-								gNewCopies += PaintStale(copy, art->second) ? 1 : 0;
-								stale = gPaletteRetryTest.load(std::memory_order_relaxed) && StalePalette(gRows[art->second.slot]);
-							}
-							// one apply waits at a time; only a newly sent one is counted (CodeRabbit on #42)
-							if (stale && !gPaletteRetryQueued.exchange(true)) {
-								if (Later("palette retry", []() {
-										gPaletteRetryQueued = false;
-										ApplyColors(false);
-									})) {
-									gPaletteRetriesQueued.fetch_add(1, std::memory_order_relaxed);
-								} else {
+				// the idle test first: every art copy of every mod passes here, and only ours is timed or guarded
+				const auto art = copy && gReady ? gArtOf.find(a_self) : gArtOf.end();
+				if (art != gArtOf.end()) {
+					const FrameCost::Scope cost{ 2, "a model copied (each art object of ours copied)" };
+					Guarded("a new ward copy", [copy, art]() {
+						bool stale = false;
+						{
+							std::scoped_lock l{ gLock };
+							gNewCopies += PaintStale(copy, art->second) ? 1 : 0;
+							stale = gPaletteRetryTest.load(std::memory_order_relaxed) && StalePalette(gRows[art->second.slot]);
+						}
+						// one apply waits at a time; only a newly sent one is counted (CodeRabbit on #42)
+						if (stale && !gPaletteRetryQueued.exchange(true)) {
+							if (Later("palette retry", []() {
 									gPaletteRetryQueued = false;
-								}
+									ApplyColors(false);
+								})) {
+								gPaletteRetriesQueued.fetch_add(1, std::memory_order_relaxed);
+							} else {
+								gPaletteRetryQueued = false;
 							}
 						}
 					});

@@ -17,6 +17,7 @@ namespace Plugin
 		std::mutex       gLock;
 		SettingsValues   gS;                // under gLock
 		std::atomic_bool gLoaded{ false };  // nothing is saved before the file was read whole: a save would write the defaults over it
+		std::atomic_bool gUnread{ false };  // the file is there and was not read whole: the menu says so
 
 		const char* ShieldDomeName(int a_dome)
 		{
@@ -48,6 +49,7 @@ namespace Plugin
 		if (file.Unreadable()) {
 			SKSE::log::warn("settings: {} is there but {}: the defaults are used this session and the file is left as it is", kPath, file.why);
 		}
+		gUnread = file.Unreadable();
 		std::istringstream in(file.text);
 		std::scoped_lock   l{ gLock };
 		const auto         read = ReadSettingsText(in, gS);
@@ -65,10 +67,15 @@ namespace Plugin
 	// Any thread (the menu queues it onto the main thread; DevBench saves on its own). Written beside the file and moved over
 	// it, as RELight - Spell Addon and Illuminated save theirs: a crash or a full disk mid-write leaves the old file, never half
 	// of one. One save at a time, and each takes its snapshot inside that turn, so the last file written holds the newest settings
+	bool SettingsUnread() noexcept { return gUnread.load(std::memory_order_relaxed); }
+
 	void SaveSettings()
 	{
 		if (!gLoaded) {
-			SKSE::log::warn("settings: not saved - {} has not been read whole this session", kPath);
+			static std::atomic_bool told{ false };
+			if (!told.exchange(true)) {
+				SKSE::log::warn("settings: not saved - {} has not been read whole this session", kPath);
+			}
 			return;
 		}
 		static std::mutex  writing;

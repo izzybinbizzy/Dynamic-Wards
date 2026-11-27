@@ -307,9 +307,18 @@ namespace Plugin
 		void DrawLeaveAlone();
 
 		// The Colors page (his ask 2026-10-05: its own page above Settings): the presets first, then the ladder and every ward
+		// the settings file held unread: a change works this session and is not saved, and the player is told so on each page as in the log
+		void DrawUnreadNotice()
+		{
+			if (SettingsUnread()) {
+				MenuStyle::Warning(T(MenuStyle::kUnreadNotice));
+			}
+		}
+
 		void DrawColors()
 		{
 			MenuStyle::Page page;
+			DrawUnreadNotice();
 
 			static std::optional<Color>                    heldLadder;  // the ladder's picker while it is dragged (EditColor)
 			static std::array<std::optional<Color>, kRows> heldRow;     // each ward's own color picker while it is dragged
@@ -528,6 +537,7 @@ namespace Plugin
 		void DrawSettings()
 		{
 			MenuStyle::Page page;
+			DrawUnreadNotice();
 
 			const char* lighting[] = { T("Community Shaders"), T("ENB"), T("Vanilla") };
 			HeaderTip(Icon::kBulb, T("Lights"), Fill(T("Lighting: Automatic - {}"), lighting[static_cast<int>(LightingPick())]).c_str());
@@ -564,9 +574,9 @@ namespace Plugin
 					SetItemTooltip("%s",
 						T("Until then the wards use the normal dome in their own color."));
 					if (UnlockRule() == Unlock::kPerk) {
-						static std::vector<std::pair<std::string, std::string>> perks = WardPerks();
-						const auto                                              cur = UnlockPerk();
-						std::string                                             preview = cur.empty() ? std::string(T("(pick a perk)")) : cur;
+						const auto& perks = WardPerks();
+						const auto  cur = UnlockPerk();
+						std::string preview = cur.empty() ? std::string(T("(pick a perk)")) : cur;
 						for (const auto& [id, name] : perks) {
 							if (id == cur) {
 								preview = name;

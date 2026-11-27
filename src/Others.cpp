@@ -158,7 +158,8 @@ namespace Plugin
 				// the caster's look is read here, on whichever thread the engine starts an art effect
 				bool       started = false;
 				RE::FormID wearer = 0;
-				{
+				// the idle test first: the game's other art effects, most of them, stop here before any meter or guard
+				if (a_self->artObject && (gAnyGame || gOurs.find(a_self->artObject) != gOurs.end())) {
 					const FrameCost::Scope cost{ 5, "an art effect starts (each, before it)" };
 					Guarded("other casters' art", [a_self, &started, &wearer]() {
 						if (!a_self->artObject) {

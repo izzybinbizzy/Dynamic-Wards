@@ -240,6 +240,7 @@ namespace
 		try {
 			Po3Tweaks::Judge(kAdvancedTitle);  // the mod's name; before a ward is named in the log or a perk read by editor ID
 			LoadEverything();
+			(void)WardPerks();  // the 360 unlock's perk list, built here rather than on the menu's render thread
 		} catch (const std::exception& e) {
 			SKSE::log::critical("the data-load work stopped part way: {} - the steps before it keep their work, the rest is not done this session",
 				e.what());
@@ -262,15 +263,16 @@ namespace
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
 			// the old world still stands: every body, node and light of it we hold is let go now, not after the new one loaded
-			DropLightsForLoad();
+			DropLightsForLoad(true);
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
+			SaveLoaded();
 			FrameCost::Reset();  // the worst times start again with each game
 			ApplyAll(kWhyGameLoaded);
 			WakeLights();
 			break;
 		case SKSE::MessagingInterface::kNewGame:
-			DropLightsForLoad();
+			DropLightsForLoad(false);
 			FrameCost::Reset();
 			ApplyAll(kWhyNewGame);
 			WakeLights();
