@@ -688,7 +688,8 @@ namespace Plugin
 			SetNextWindowPos(ImVec2(40.0f, 20.0f), ImGuiCond_Always);
 			SetNextWindowSize(ImVec2(820.0f, 1040.0f), ImGuiCond_Always);
 			if (Begin("Dynamic Wards (test)", nullptr, ImGuiWindowFlags_NoCollapse) && page >= 0 && page <= 4) {
-				Guarded("menu: test window", page == 2 ? DrawSettings : DrawColors);
+				// each call site its own lambda: Guarded's "told once" flag belongs to the callable's type
+				Guarded("menu: test window", [page]() { page == 2 ? DrawSettings() : DrawColors(); });
 				if (page == 1 || page >= 3) {
 					SetScrollY(GetScrollMaxY());
 				}
@@ -713,8 +714,8 @@ namespace Plugin
 			return;
 		}
 		SKSEMenuFramework::SetSection(Translation::MenuName("Dynamic Wards"));
-		SKSEMenuFramework::AddSectionItem(Translation::MenuName("Colors"), []() { Guarded("menu: Colors", DrawColors); });  // first (his ask 2026-10-05)
-		SKSEMenuFramework::AddSectionItem(Translation::MenuName("Settings"), []() { Guarded("menu: Settings", DrawSettings); });
+		SKSEMenuFramework::AddSectionItem(Translation::MenuName("Colors"), []() { Guarded("menu: Colors", []() { DrawColors(); }); });
+		SKSEMenuFramework::AddSectionItem(Translation::MenuName("Settings"), []() { Guarded("menu: Settings", []() { DrawSettings(); }); });
 		gTestWindow = SKSEMenuFramework::AddWindow(DrawTestWindow, false);
 		SKSE::log::info("settings page added to SKSE Menu Framework {}", SKSEMenuFramework::GetMenuFrameworkVersion());
 	}

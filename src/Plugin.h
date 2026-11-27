@@ -206,6 +206,7 @@ namespace Plugin
 	};
 	void           StartDomeLights();                                                 // data load, after MakeArt
 	void           HangLightsAgain() noexcept;                                        // any thread: a loading screen ended - every light of ours is made again
+	void           DropLightsForLoad() noexcept;                                      // main thread, SKSE's pre-load and new game: every hold let go in the old world
 	void           WakeLights() noexcept;                                             // any thread: a load or a setting - one round reads every dome and everyone's hands
 	void           NoteDome() noexcept;                                               // any thread: a ward of ours is ending - one round reads the domes
 	void           NoteDomeStart(const RE::ModelReferenceEffect* a_effect) noexcept;  // any thread: that art effect of ours started
@@ -264,15 +265,23 @@ namespace Plugin
 	inline void Guarded(const char* a_where, F&& a_work) noexcept
 	{
 		static std::atomic<bool> told{ false };
+		// the log line itself can throw (low memory, the very case that threw), and a throw out of this noexcept function ends the
+		// game: each line is guarded too
 		try {
 			std::forward<F>(a_work)();
 		} catch (const std::exception& e) {
 			if (!told.exchange(true)) {
-				SKSE::log::error("{}: stopped by an error ({}); later ones here are skipped quietly", a_where, e.what());
+				try {
+					SKSE::log::error("{}: stopped by an error ({}); later ones here are skipped quietly", a_where, e.what());
+				} catch (...) {
+				}
 			}
 		} catch (...) {
 			if (!told.exchange(true)) {
-				SKSE::log::error("{}: stopped by an unknown error; later ones here are skipped quietly", a_where);
+				try {
+					SKSE::log::error("{}: stopped by an unknown error; later ones here are skipped quietly", a_where);
+				} catch (...) {
+				}
 			}
 		}
 	}

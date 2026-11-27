@@ -729,6 +729,28 @@ namespace Plugin
 		WakeLights();
 	}
 
+	// A save loading or a new game: the dome lights hold each wearer's body and the hand lights a magic node's parent and the game's own
+	// casting light, so all of them are let go here while the old world still stands, never after the new one loaded (the reload crash's
+	// first suspect). The notes are form ids and effect names only; they go too. The round at the loading screen's end hangs them again
+	void DropLightsForLoad() noexcept
+	{
+		try {
+			auto* scene = RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0];
+			{
+				std::scoped_lock l{ gLock };
+				DropAll(scene);
+				gDomeWaiting = false;
+				gBodiesMatter = false;
+				gAnyLit = false;
+			}
+			std::scoped_lock l{ gNoteLock };
+			gNotedHands.clear();
+			gGone.clear();
+		} catch (...) {
+			// a lock the system could not give: the loading screen's end drops and hangs every light again
+		}
+	}
+
 	bool DomeLit() noexcept
 	{
 		return gAnyLit;

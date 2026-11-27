@@ -260,12 +260,17 @@ namespace
 		case SKSE::MessagingInterface::kDataLoaded:
 			OnDataLoaded();
 			break;
+		case SKSE::MessagingInterface::kPreLoadGame:
+			// the old world still stands: every body, node and light of it we hold is let go now, not after the new one loaded
+			DropLightsForLoad();
+			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
 			FrameCost::Reset();  // the worst times start again with each game
 			ApplyAll(kWhyGameLoaded);
 			WakeLights();
 			break;
 		case SKSE::MessagingInterface::kNewGame:
+			DropLightsForLoad();
 			FrameCost::Reset();
 			ApplyAll(kWhyNewGame);
 			WakeLights();

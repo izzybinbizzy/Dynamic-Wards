@@ -6,6 +6,7 @@
 // written by the game-free reader and writer the off-game tests run) under one lock, and its accessors.
 
 #include "Plugin.h"
+#include "SettingsFile.h"
 
 namespace Plugin
 {
@@ -15,7 +16,7 @@ namespace Plugin
 
 		std::mutex       gLock;
 		SettingsValues   gS;                // under gLock
-		std::atomic_bool gLoaded{ false };  // nothing is saved before the file was read: an early save would write the defaults
+		std::atomic_bool gLoaded{ false };  // nothing is saved before the file was read whole: a save would write the defaults over it
 
 		const char* ShieldDomeName(int a_dome)
 		{
@@ -42,10 +43,15 @@ namespace Plugin
 
 	void LoadSettings()
 	{
-		std::ifstream    in(kPath);
-		std::scoped_lock l{ gLock };
-		const auto       read = ReadSettingsText(in, gS);
-		gLoaded = true;
+		// a file that is there and could not be read whole keeps the defaults for this session and is never written over
+		const auto file = SettingsFile::Whole(kPath);
+		if (file.Unreadable()) {
+			SKSE::log::warn("settings: {} is there but {}: the defaults are used this session and the file is left as it is", kPath, file.why);
+		}
+		std::istringstream in(file.text);
+		std::scoped_lock   l{ gLock };
+		const auto         read = ReadSettingsText(in, gS);
+		gLoaded = !file.Unreadable();
 		SKSE::log::info(
 			"settings: ladder {} ({} stages{}), opacity {}%, transparency {}%, brightness {}%, hand brightness {}%, dome color boost {}%, dome {}, ward light {}, colored lights {}, 360 unlock rule {}{}, "
 			"Crusader shields {}, shield wards Spellbreaker {} Crusader {} Reman {}, always-on ward bar {}, {} mod(s) whose wards keep their own look ({} line(s) read{})",
@@ -62,7 +68,7 @@ namespace Plugin
 	void SaveSettings()
 	{
 		if (!gLoaded) {
-			SKSE::log::warn("settings: not saved - {} has not been read yet", kPath);
+			SKSE::log::warn("settings: not saved - {} has not been read whole this session", kPath);
 			return;
 		}
 		static std::mutex  writing;
