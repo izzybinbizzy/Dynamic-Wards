@@ -64,11 +64,11 @@ namespace Plugin
 			read.old ? "; a 2.x file, carried over" : "");
 	}
 
+	bool SettingsUnread() noexcept { return gUnread.load(std::memory_order_relaxed); }
+
 	// Any thread (the menu queues it onto the main thread; DevBench saves on its own). Written beside the file and moved over
 	// it, as RELight - Spell Addon and Illuminated save theirs: a crash or a full disk mid-write leaves the old file, never half
 	// of one. One save at a time, and each takes its snapshot inside that turn, so the last file written holds the newest settings
-	bool SettingsUnread() noexcept { return gUnread.load(std::memory_order_relaxed); }
-
 	void SaveSettings()
 	{
 		if (!gLoaded) {

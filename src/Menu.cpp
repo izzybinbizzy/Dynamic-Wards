@@ -306,7 +306,6 @@ namespace Plugin
 		void DrawFactions();
 		void DrawLeaveAlone();
 
-		// The Colors page (his ask 2026-10-05: its own page above Settings): the presets first, then the ladder and every ward
 		// the settings file held unread: a change works this session and is not saved, and the player is told so on each page as in the log
 		void DrawUnreadNotice()
 		{
@@ -315,6 +314,7 @@ namespace Plugin
 			}
 		}
 
+		// The Colors page (his ask 2026-10-05: its own page above Settings): the presets first, then the ladder and every ward
 		void DrawColors()
 		{
 			MenuStyle::Page page;
