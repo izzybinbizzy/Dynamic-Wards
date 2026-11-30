@@ -240,10 +240,15 @@ namespace
 		try {
 			Po3Tweaks::Judge(kAdvancedTitle);  // the mod's name; before a ward is named in the log or a perk read by editor ID
 			LoadEverything();
-			(void)WardPerks();  // the 360 unlock's perk list, built here rather than on the menu's render thread
 		} catch (const std::exception& e) {
 			SKSE::log::critical("the data-load work stopped part way: {} - the steps before it keep their work, the rest is not done this session",
 				e.what());
+		}
+		// the 360 unlock's perk list, built here rather than on the menu's render thread - after a stopped load work too
+		try {
+			(void)WardPerks();
+		} catch (const std::exception& e) {
+			SKSE::log::warn("the 360 unlock's perk list could not be built: {}", e.what());
 		}
 	}
 
