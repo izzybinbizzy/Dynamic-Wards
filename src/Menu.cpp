@@ -125,7 +125,7 @@ namespace Plugin
 		}
 
 		// One color being edited (Illuminated's rule for its sliders: the control shows the stored value, and its own only while it
-		// is being changed). While it is held the wards follow the drag live, in memory only (his ask 2026-10-06 - LiveRecolor; no
+		// is being changed). While it is held the wards follow the drag live, in memory only (LiveRecolor; no
 		// save, no re-equip); the edit is saved and the wards re-dressed ONCE when it ends: the picker's own "done", or the first
 		// frame nothing on the page is held - ImGui never reports the end of a drag inside the color picker's pop-up, so such a
 		// drag was never saved before 3.5. Until 3.5 the ladder's picker also stopped re-reading the stored color after its first
@@ -250,7 +250,7 @@ namespace Plugin
 			}
 		}
 
-		// one line per choice of the dropdowns below it, each its name in the accent and what it does (his ask 2026-11-02);
+		// one line per choice of the dropdowns below it, each its name in the accent and what it does;
 		// a line without a name is left out (a choice that is not offered here)
 		void Legend(std::initializer_list<std::pair<const char*, const char*>> a_lines)
 		{
@@ -314,7 +314,7 @@ namespace Plugin
 			}
 		}
 
-		// The Colors page (his ask 2026-10-05: its own page above Settings): the presets first, then the ladder and every ward
+		// The Colors page (its own page above Settings): the presets first, then the ladder and every ward
 		void DrawColors()
 		{
 			MenuStyle::Page page;
@@ -342,8 +342,8 @@ namespace Plugin
 
 			Header(Icon::kPalette, T("Colors"));
 			TextColored(kMuted, "%s", T("The ladder runs from white at the lowest rank to this color at the highest."));
-			// dragged (the color bar, the picker's hue): the wards follow live - his ask 2026-10-06, "slide the mouse across the
-			// slider ... to make the ward just skim through the color spectrum". Saved when let go.
+			// dragged (the color bar, the picker's hue): the wards follow live as the color moves.
+			// Saved when let go.
 			if (EditColor("ladder", heldLadder, LadderColor(), [](Color a_c) { SetLadderColor(a_c); })) {
 				Changed();
 			}
@@ -450,7 +450,7 @@ namespace Plugin
 			PopID();
 		}
 
-		// Followers, Enemies and Neutral: one look each (his answer 2026-10-27)
+		// Followers, Enemies and Neutral: one look each
 		void DrawOthers()
 		{
 			static std::array<std::optional<Color>, kGroups> held;
@@ -614,7 +614,7 @@ namespace Plugin
 			Header(Icon::kEye, T("Look"));
 			SettingSlider(T("Opacity"), Opacity, SetOpacity, kOpacityMin, 100,
 				T("How strong the ward is: its color, glow and light fade together. The ward in the hands follows Hand Brightness instead."));
-			// right below Opacity (his order 2026-10-05); greyed out without 360 Ward, whose dome it thins
+			// right below Opacity; greyed out without 360 Ward, whose dome it thins
 			const bool has360 = Has360Ward();
 			BeginDisabled(!has360);  // a disabled slider is never active: nothing set or saved
 			SettingSlider(T("Transparency"), Transparency, SetTransparency, 0, kTransparencyMax,
@@ -628,7 +628,7 @@ namespace Plugin
 			SettingSlider(T("Ward brightness"), Brightness, SetBrightness, kBrightnessMin, kBrightnessMax,
 				T("How bright the wards' glow and light are; the ward in the hands follows Hand Brightness."));
 
-			// the ward in your hands has its own slider, and it alone sets that art and its light (his rule 2026-10-05)
+			// the ward in your hands has its own slider, and it alone sets that art and its light
 			SettingSlider(T("Hand Brightness"), CastingGlow, SetCastingGlow, kBrightnessMin, kBrightnessMax,
 				T("How bright the ward in the hands is: its glow and its light together. Opacity and Ward brightness leave it alone."));
 
@@ -723,9 +723,12 @@ namespace Plugin
 			SKSE::log::warn("SKSE Menu Framework is not installed or did not load, so there is no settings page; the settings file still applies");
 			return;
 		}
-		SKSEMenuFramework::SetSection(Translation::MenuName("Dynamic Wards"));
-		SKSEMenuFramework::AddSectionItem(Translation::MenuName("Colors"), []() { Guarded("menu: Colors", []() { DrawColors(); }); });
-		SKSEMenuFramework::AddSectionItem(Translation::MenuName("Settings"), []() { Guarded("menu: Settings", []() { DrawSettings(); }); });
+		// on the main thread, where the page names are read off the game's translator
+		Translation::WhenReady([]() {
+			SKSEMenuFramework::SetSection(Translation::MenuName("Dynamic Wards"));
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Colors"), []() { Guarded("menu: Colors", []() { DrawColors(); }); });
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Settings"), []() { Guarded("menu: Settings", []() { DrawSettings(); }); });
+		});
 		gTestWindow = SKSEMenuFramework::AddWindow(DrawTestWindow, false);
 		SKSE::log::info("settings page added to SKSE Menu Framework {}", SKSEMenuFramework::GetMenuFrameworkVersion());
 	}
