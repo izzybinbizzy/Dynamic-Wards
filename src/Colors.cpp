@@ -20,8 +20,8 @@
 //   4. its BRIGHTNESS: every block's glow strength (emissive multiple), by Ward brightness (the ward in the hands: Hand
 //      Brightness) - the lights follow it.
 //   5. its TRANSPARENCY (domes only): a dome's FILL - a falloff block more opaque facing you than at its rim (the 360 dome's
-//      cloud layer, 90% facing you) - loses that much of its facing opacity; the rim and the glow stay (his ask 2026-10-03,
-//      tested on ENB, Vanilla and Community Shaders).
+//      cloud layer, 90% facing you) - loses that much of its facing opacity; the rim and the glow stay (tested on ENB,
+//      Vanilla and Community Shaders).
 // A colour controller writes its block's emissive from the keys of the model's sequences every frame (clearing kActive
 // does not stop the sequence that drives it). A controller a sequence names never comes off the cached model: a copy's
 // sequence then keeps the model's own controller and blend interpolator (NiControllerSequence::ProcessClone keeps a pointer
@@ -608,7 +608,6 @@ namespace Plugin
 			}
 			fresh->CopyMembers(mat);
 			// the ward in the hands answers to the casting glow slider alone; opacity and ward brightness are the wards' own
-			// (his rule 2026-10-05)
 			const float glow = a_hand ? a_look.castingGlow : a_look.wardGlow;
 			const float alpha = a_hand ? 1.0f : a_look.wardAlpha;
 			a_plainVapour = a_blk.vapourOne && a_look.goldVapour;

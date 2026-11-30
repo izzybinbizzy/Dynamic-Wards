@@ -338,7 +338,7 @@ namespace Plugin
 	void ApplyScheme(const Scheme& a_scheme)
 	{
 		std::scoped_lock l{ gLock };
-		gS.ladder = a_scheme.ladder & 0xFFFFFF;  // colors only - stages and Reverse are the player's (his rule 2026-10-05)
+		gS.ladder = a_scheme.ladder & 0xFFFFFF;  // colors only - stages and Reverse are the player's
 		for (std::size_t i = 0; i < kRows; ++i) {
 			const Color c = a_scheme.rows[i];
 			if (const auto m = gS.rows[i].mode; m == RowMode::kVanilla || m == RowMode::kStrangeWards || m == RowMode::kStrangeRunes) {

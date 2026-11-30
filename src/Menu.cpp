@@ -196,7 +196,7 @@ namespace Plugin
 			SetItemTooltip("%s", a_tip);
 		}
 
-		// a setting's own control beside it (his rule), or on the next line when the panel is too narrow for its a_width
+		// a setting's own control beside it, or on the next line when the panel is too narrow for its a_width
 		void BesideIfRoom(float a_width)
 		{
 			SameLine(0.0f, 24.0f);
@@ -390,7 +390,7 @@ namespace Plugin
 						SameLine();
 						TextColored(kMuted, "(%s)", kRowFrom[i]);
 					}
-					// a setting's own control sits beside it, never under it (his rule); the ward follows the drag live, saved when let go
+					// a setting's own control sits beside it, never under it; the ward follows the drag live, saved when let go
 					if (RowModeOf(i) == RowMode::kCustom) {
 						BesideIfRoom(ColorRowWidth());
 						if (EditColor("own", heldRow[i], RowCustom(i), [i](Color a_c) { SetRow(i, RowMode::kCustom, a_c); })) {
@@ -437,7 +437,7 @@ namespace Plugin
 				Changed();
 			}
 			SetItemTooltip("%s", T(kLookTip[a_look]));
-			// beside its pick, never under it (his rule)
+			// beside its pick, never under it
 			if (LookOf(a_look).mode == LookMode::kCustom) {
 				const char* missing = LookArtInstalled(a_look) ? nullptr : T("This look's meshes are not installed - install Dynamic Wards again.");
 				BesideIfRoom(missing ? CalcTextSize(missing).x : ColorRowWidth());
@@ -485,7 +485,7 @@ namespace Plugin
 			SetItemTooltip("%s", T("Every group back to Default."));
 		}
 
-		// a tick per mod whose wards were found: a ticked mod's wards keep their own look (his checklist 585 answer)
+		// a tick per mod whose wards were found: a ticked mod's wards keep their own look
 		void DrawLeaveAlone()
 		{
 			static std::vector<WardMod> mods;

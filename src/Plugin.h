@@ -20,12 +20,11 @@ namespace Plugin
 		return factory ? factory->Create() : nullptr;
 	}
 
-	// the mod each rankless row comes from, named beside it in the menu (his ask 2026-10-05); a rank has none
+	// the mod each rankless row comes from, named beside it in the menu; a rank has none
 	inline constexpr const char* kRowFrom[] = { "", "", "", "", "", "Skyrim", "Knights of the Nine", "Legacy of the Dragonborn", "Better Vampires" };
 
-	// a whole look at once, picked on the Colors page above the colors (his ask 2026-10-05). Each sets the ladder color and
-	// every row's color - colors only: the stages and Reverse stay as the player set them (his rule 2026-10-05: "preset only
-	// changes colors nothing else").
+	// a whole look at once, picked on the Colors page above the colors. Each sets the ladder color and
+	// every row's color - colors only: the stages and Reverse stay as the player set them.
 	struct Scheme
 	{
 		const char* name;
@@ -33,7 +32,7 @@ namespace Plugin
 		Color       ladder;
 		Color       rows[kRows];  // 0 = the row's default (a rank follows the ladder)
 	};
-	// his ask 2026-10-05: "as diverse as possible to avoid intersecting colors". The ladder hues sit about 30 degrees apart round
+	// as diverse as possible, so no two looks meet: the ladder hues sit about 30 degrees apart round
 	// the wheel (crimson 350, ember 25, gold 45, green 135, teal 170, frost 190, the game's blue 220, violet 265, magenta 315);
 	// Vanilla is the game's own ward blue (wardgen WARD_BLUE) on every ward, flat, the way the base game shows them.
 	inline constexpr Scheme kSchemes[] = {
@@ -108,9 +107,8 @@ namespace Plugin
 	int                Brightness();  // kBrightnessMin-kBrightnessMax, percent: the wards' glow AND their lights (100 = as built)
 	void               SetBrightness(int a_percent);
 	float              LightDim();  // what a dome / hit light's strength is multiplied by: opacity x brightness
-	// the casting art (the ward in the hands) and its light have their own slider and nothing else touches them - his rule
-	// 2026-10-05: "opacity should not be affecting casting art brightness, neither should ward brightness ... make it the sole
-	// light handler for casting art, opacity and ward brightness should only be affecting the wards themselves"
+	// the casting art (the ward in the hands) and its light have their own slider and nothing else touches them: opacity and
+	// ward brightness affect only the wards themselves
 	int                          CastingGlow();  // the menu's Hand Brightness (ini key CastingGlow), kBrightnessMin-kBrightnessMax, percent (100 = as built)
 	void                         SetCastingGlow(int a_percent);
 	int                          DomeBoost();  // the menu's Dome color boost, 0-100 percent (0 = off): gold / yellow / green domes deepened

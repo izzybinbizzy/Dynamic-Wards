@@ -493,7 +493,7 @@ namespace Plugin
 			return StrangeRunesRow(a_t.row) && a_t.effect->HasKeywordString("MagicWard");
 		}
 
-		// a ward of a plugin ticked in the Other mods' wards list keeps its own look, for every caster (his checklist 585)
+		// a ward of a plugin ticked in the Other mods' wards list keeps its own look, for every caster
 		bool LeftAloneWard(const Target& a_t)
 		{
 			return a_t.leftAlone;
