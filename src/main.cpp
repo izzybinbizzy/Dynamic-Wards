@@ -245,11 +245,7 @@ namespace
 				e.what());
 		}
 		// the 360 unlock's perk list, built here rather than on the menu's render thread - after a stopped load work too
-		try {
-			(void)WardPerks();
-		} catch (const std::exception& e) {
-			SKSE::log::warn("the 360 unlock's perk list could not be built: {}", e.what());
-		}
+		(void)WardPerks();
 	}
 
 	void Handle(SKSE::MessagingInterface::Message* a_msg)

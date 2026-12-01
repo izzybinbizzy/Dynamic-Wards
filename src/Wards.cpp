@@ -1532,20 +1532,25 @@ namespace Plugin
 		return kSlots;
 	}
 
-	// built once, at data load (main.cpp), so the menu's render thread never walks the forms
+	// built once, at data load (main.cpp), so the menu's render thread never walks the forms. The build never throws out: a throw
+	// would leave the static unset and the menu's first call would walk the forms on the render thread
 	const std::vector<std::pair<std::string, std::string>>& WardPerks()
 	{
 		static const auto perks = []() {
 			std::vector<std::pair<std::string, std::string>> out;
-			if (auto* dh = RE::TESDataHandler::GetSingleton()) {
-				for (auto* perk : dh->GetFormArray<RE::BGSPerk>()) {
-					const char* n = perk ? perk->GetFullName() : nullptr;
-					if (n && *n && Contains(Lower(n), "ward")) {
-						if (auto id = FormText(perk); !id.empty()) {  // a perk made at run time has no plugin to name it by
-							out.emplace_back(std::move(id), n);
+			try {
+				if (auto* dh = RE::TESDataHandler::GetSingleton()) {
+					for (auto* perk : dh->GetFormArray<RE::BGSPerk>()) {
+						const char* n = perk ? perk->GetFullName() : nullptr;
+						if (n && *n && Contains(Lower(n), "ward")) {
+							if (auto id = FormText(perk); !id.empty()) {  // a perk made at run time has no plugin to name it by
+								out.emplace_back(std::move(id), n);
+							}
 						}
 					}
 				}
+			} catch (const std::exception& e) {
+				SKSE::log::warn("the 360 unlock's perk list stopped after {} perk(s): {} - the menu offers those", out.size(), e.what());
 			}
 			return out;
 		}();
