@@ -28,6 +28,7 @@
 //                      SE build of the plugin
 
 #include "Plugin.h"
+#include "LingeringLightCheck.h"
 #include "Po3Tweaks.h"
 #include "RuntimeGuard.h"
 #include "Translation.h"
@@ -238,6 +239,8 @@ namespace
 	{
 		try {
 			Po3Tweaks::Judge(kAdvancedTitle);  // the mod's name; before a ward is named in the log or a perk read by editor ID
+			// Lingering Light Fix is required too (rule file 2 rule 19c part 4): the log line, and one box without it
+			LingeringLightCheck::Judge(kAdvancedTitle);
 			LoadEverything();
 		} catch (const std::exception& e) {
 			SKSE::log::critical("the data-load work stopped part way: {} - the steps before it keep their work, the rest is not done this session",
