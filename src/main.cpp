@@ -28,7 +28,7 @@
 //                      SE build of the plugin
 
 #include "Plugin.h"
-#include "LingeringLightCheck.h"
+#include "FloorLightFix.h"
 #include "Po3Tweaks.h"
 #include "RuntimeGuard.h"
 #include "Translation.h"
@@ -239,8 +239,6 @@ namespace
 	{
 		try {
 			Po3Tweaks::Judge(kAdvancedTitle);  // the mod's name; before a ward is named in the log or a perk read by editor ID
-			// Lingering Light Fix is required too: the log line, and one box without it
-			LingeringLightCheck::Judge(kAdvancedTitle);
 			LoadEverything();
 		} catch (const std::exception& e) {
 			SKSE::log::critical("the data-load work stopped part way: {} - the steps before it keep their work, the rest is not done this session",
@@ -305,15 +303,20 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	// (34185 +0x407 is AE's alone), never VR
 	constexpr std::size_t kReLightBytes = 3 * 14;
 	constexpr std::size_t kReLightBytesSE = 2 * 14;
+	// the shared Floor Light Fix writes the per-light pass and the queue drain on AE (2 x 14), the drain alone on 1.5.97, none on VR
+	constexpr std::size_t kFloorBytes = FloorLightFix::kTrampolineBytes;
+	constexpr std::size_t kFloorBytesSE = FloorLightFix::kTrampolineBytes - 14;
 	const bool            ae1170 = !REL::Module::IsVR() && REL::Module::get().version() == REL::Version{ 1, 6, 1170, 0 };
 	info.trampoline = true;
-	info.trampolineSize = ae1170 ? kHandArtBytes + kLightTaskBytes + kReLightBytes : REL::Module::IsVR() ? kHandArtBytes :
-	                                                                             REL::Module::IsAE()     ? kHandArtBytes + kReLightBytes :
-	                                                                                                       kHandArtBytes + kReLightBytesSE;
+	info.trampolineSize = ae1170 ? kHandArtBytes + kLightTaskBytes + kReLightBytes + kFloorBytes : REL::Module::IsVR() ? kHandArtBytes :
+	                                                                                           REL::Module::IsAE()     ? kHandArtBytes + kReLightBytes + kFloorBytes :
+	                                                                                                                     kHandArtBytes + kReLightBytesSE + kFloorBytesSE;
 	SKSE::Init(a_skse, info);
 	if (!RuntimeGuard::RightGame("Dynamic Wards", "Dynamic Wards", "Dynamic Wards - VR")) {
 		return true;
 	}
+	// any light the scene erases stays on the floors it lit while anything holds it, a ward's too: the shared fix clears it first
+	FloorLightFix::Install();
 	// the version the DLL declares (xmake.lua set_version), never a typed number - 3.1's log still said "3.0"
 	const auto* decl = SKSE::PluginDeclaration::GetSingleton();
 	const auto  ver = decl ? std::format("{}.{}", decl->GetVersion().major(), decl->GetVersion().minor()) : std::string("?");
