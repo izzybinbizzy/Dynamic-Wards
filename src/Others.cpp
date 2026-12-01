@@ -350,6 +350,48 @@ namespace Plugin
 			}
 		};
 
+		// RE::Light keys a casting light by its record's id masked to the low 24 bits; a dark copy of ours (a generated id) would share that key
+		// with other records, and with disableGameLights off RE::Light files the dark light's settings under it for every later light. So
+		// while ReLight.dll runs, a dark light goes to the game's own call at the sites RE::Light hooks (RELight's way, its MakeMagicLight)
+		using MakeLightFn = RE::NiPointLight*(RE::TESObjectLIGH*, RE::TESObjectREFR*, RE::NiNode*, bool, bool, bool);
+		template <std::size_t N>
+		struct ReLightSite
+		{
+			static RE::NiPointLight* thunk(RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_ref, RE::NiNode* a_node, bool a_forceDynamic,
+				bool a_useLightRadius, bool a_affectRequesterOnly)
+			{
+				// a dark copy is an in-memory record that lights nothing (Wards.cpp DarkOf, the shared StrangeRunes.h): its own fields, no list
+				const bool dark = a_light && a_light->IsDynamicForm() && a_light->data.radius == 1 && a_light->fade == 0.0f;
+				return dark ? netimmerse_cast<RE::NiPointLight*>(a_light->GenDynamic(a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly)) :
+				              func(a_light, a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly);
+			}
+			static inline REL::Relocation<MakeLightFn> func;
+		};
+
+		// post-load, after RE::Light wrote its hooks at its own load; only with ReLight.dll loaded, never on VR (its sites never read here)
+		void InstallReLightSites()
+		{
+			if (REL::Module::IsVR() || !REX::W32::GetModuleHandleA("ReLight.dll")) {
+				return;
+			}
+			std::size_t hooked = 0;
+			const auto  wrap = [&](std::uintptr_t a_site, auto& a_next, auto a_thunk) {
+				if (*reinterpret_cast<const std::uint8_t*>(a_site) != 0xE8) {
+					return;
+				}
+				// trampoline sites: 3
+				a_next = SKSE::GetTrampoline().write_call<5>(a_site, a_thunk);
+				++hooked;
+			};
+			using Site = REL::Relocation<std::uintptr_t>;
+			wrap(Site{ RELOCATION_ID(33603, 34381), REL::VariantOffset(0xAC, 0xE2, 0xAC) }.address(), ReLightSite<0>::func, ReLightSite<0>::thunk);
+			wrap(Site{ RELOCATION_ID(33391, 34151), REL::VariantOffset(0x86, 0xCD, 0x86) }.address(), ReLightSite<1>::func, ReLightSite<1>::thunk);
+			if (REL::Module::IsAE()) {
+				wrap(Site{ RELOCATION_ID(33403, 34185), 0x407 }.address(), ReLightSite<2>::func, ReLightSite<2>::thunk);
+			}
+			SKSE::log::info("RE::Light runs: {} casting light call(s) wrapped - a dark ward light is made past it", hooked);
+		}
+
 		// The third way to the function that makes a caster's casting light (38784 -> 34151, the Signatures rows): the queued task a spell
 		// select sends with the hands out calls it directly at 36991 +0x17A5. A note after it, as the caster slots do; 1.6.1170 only,
 		// the call's bytes read first, so another version or another mod's hook there leaves it out (logged); not on VR
@@ -498,6 +540,7 @@ namespace Plugin
 		SKSE::log::info("other casters: the art effect hooks are in");
 		HandCloneHook::Install();
 		CasterLightTask::Install();
+		InstallReLightSites();
 	}
 
 	void NoteSlotArt(std::size_t a_slot, RE::BGSArtObject* a_hand, RE::BGSArtObject* a_dome, RE::BGSArtObject* a_dome360,

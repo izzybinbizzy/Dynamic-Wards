@@ -301,9 +301,12 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	// 1.6.1170, so any other game asks for the hand art hook's room alone
 	constexpr std::size_t kHandArtBytes = 14;
 	constexpr std::size_t kLightTaskBytes = 14;
+	// the casting light calls RE::Light hooks (Others.cpp ReLightSite), written only while ReLight.dll is loaded: asked on SE and AE, never VR
+	constexpr std::size_t kReLightBytes = 3 * 14;
 	const bool            ae1170 = !REL::Module::IsVR() && REL::Module::get().version() == REL::Version{ 1, 6, 1170, 0 };
 	info.trampoline = true;
-	info.trampolineSize = ae1170 ? kHandArtBytes + kLightTaskBytes : kHandArtBytes;
+	info.trampolineSize = ae1170 ? kHandArtBytes + kLightTaskBytes + kReLightBytes : REL::Module::IsVR() ? kHandArtBytes :
+	                                                                                                       kHandArtBytes + kReLightBytes;
 	SKSE::Init(a_skse, info);
 	if (!RuntimeGuard::RightGame("Dynamic Wards", "Dynamic Wards", "Dynamic Wards - VR")) {
 		return true;
