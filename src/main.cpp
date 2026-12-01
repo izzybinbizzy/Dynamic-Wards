@@ -239,7 +239,7 @@ namespace
 	{
 		try {
 			Po3Tweaks::Judge(kAdvancedTitle);  // the mod's name; before a ward is named in the log or a perk read by editor ID
-			// Lingering Light Fix is required too (rule file 2 rule 19c part 4): the log line, and one box without it
+			// Lingering Light Fix is required too: the log line, and one box without it
 			LingeringLightCheck::Judge(kAdvancedTitle);
 			LoadEverything();
 		} catch (const std::exception& e) {
