@@ -22,12 +22,11 @@
 //   DevBench.cpp       DevBench's inspect and control (optional)   Text.cpp     form names, form lookups
 //   Arcs.cpp           the ward's strength as a Reticle Arcs bar (its ReticleArcsAPI.h, MIT, copied unchanged)
 //   SKSEMenuFramework.h, DevBenchAPI.*  those mods' own files; DevBenchGlue.h, MenuStyle.h, Translation.h, RuntimeGuard.h,
-//                      FrameCost.h (what each pass costs) and FloorLight* (the Floor Light Fix our lighting mods carry) are copies
+//                      and FrameCost.h (what each pass costs) are copies
 //                      of Tools\Shared Plugin Code, word for word
-//   tests\testwards.cpp the off-game tests of WardMath.h, SettingsText.h and the shared FloorLightChecks.h, built and run by every
+//   tests\testwards.cpp the off-game tests of WardMath.h and SettingsText.h, built and run by every
 //                      SE build of the plugin
 
-#include "FloorLightFix.h"
 #include "Plugin.h"
 #include "Po3Tweaks.h"
 #include "RuntimeGuard.h"
@@ -295,19 +294,17 @@ namespace
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::InitInfo info{};
-	// the trampoline holds the hand art hook (Others.cpp) on every game; the light task note (Others.cpp) and the Floor Light Fix's two
-	// write only on Skyrim 1.6.1170, so any other game asks for the hand art hook's room alone
+	// the trampoline holds the hand art hook (Others.cpp) on every game; the light task note (Others.cpp) writes only on Skyrim
+	// 1.6.1170, so any other game asks for the hand art hook's room alone
 	constexpr std::size_t kHandArtBytes = 14;
 	constexpr std::size_t kLightTaskBytes = 14;
 	const bool            ae1170 = !REL::Module::IsVR() && REL::Module::get().version() == REL::Version{ 1, 6, 1170, 0 };
 	info.trampoline = true;
-	info.trampolineSize = ae1170 ? kHandArtBytes + kLightTaskBytes + FloorLightFix::kTrampolineBytes : kHandArtBytes;
+	info.trampolineSize = ae1170 ? kHandArtBytes + kLightTaskBytes : kHandArtBytes;
 	SKSE::Init(a_skse, info);
 	if (!RuntimeGuard::RightGame("Dynamic Wards", "Dynamic Wards", "Dynamic Wards - VR")) {
 		return true;
 	}
-	// any light the scene erases stays on the floors it lit while anything holds it, a ward's too: the shared fix clears it first
-	FloorLightFix::Install();
 	// the version the DLL declares (xmake.lua set_version), never a typed number - 3.1's log still said "3.0"
 	const auto* decl = SKSE::PluginDeclaration::GetSingleton();
 	const auto  ver = decl ? std::format("{}.{}", decl->GetVersion().major(), decl->GetVersion().minor()) : std::string("?");

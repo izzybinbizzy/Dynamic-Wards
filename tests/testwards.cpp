@@ -1,4 +1,4 @@
-// Dynamic Wards - tests for src/WardMath.h and src/SettingsText.h, plus the shared FloorLightChecks.h (no game needed).
+// Dynamic Wards - tests for src/WardMath.h and src/SettingsText.h (no game needed).
 // Copyright (C) 2026 izzydoingit. GPL-3.0-or-later.
 //
 // PC Runner\plugin build.py dw builds and runs them (xmake target testwards), then again under clang's address and
@@ -6,7 +6,6 @@
 // part way proves nothing - Illuminated's fade tests count theirs the same way).
 
 #include "AdvancedSettingsChecks.h"
-#include "FloorLightChecks.h"
 #include "Po3TweaksChecks.h"
 #include "SettingsFileChecks.h"
 #include "SettingsText.h"
@@ -38,7 +37,7 @@ namespace
 #define CHECK(x) Check((x), #x, __LINE__)
 
 	// the fewest checks a whole run makes (raise it when checks are added; lower it only when checks are removed on purpose)
-	constexpr int kFloor = 300 + 8 + 8 + 3 + 3 + FloorLightChecks::kCount + AdvancedSettingsChecks::kCount + AdvancedSettingsChecks::kTableCount +
+	constexpr int kFloor = 300 + 8 + 8 + 3 + 3 + AdvancedSettingsChecks::kCount + AdvancedSettingsChecks::kTableCount +
 	                       AdvancedSettingsChecks::kShippedCount + Po3TweaksChecks::kCount + SettingsFileChecks::kCount;
 
 	using namespace Plugin;
@@ -711,8 +710,7 @@ int main()
 	HandClone();
 	Posture();
 	Advanced();
-	Po3TweaksChecks::Run(Check);  // powerofthree's Tweaks: a form key's two spellings, its ini switch, the verdict, both paths
-	FloorLightChecks::Run(Check);
+	Po3TweaksChecks::Run(Check);     // powerofthree's Tweaks: a form key's two spellings, its ini switch, the verdict, both paths
 	SettingsFileChecks::Run(Check);  // a settings file there but unreadable is never "no file"
 	std::printf("%d passed, %d failed\n", gPassed, gFailed);
 	if (gPassed < kFloor) {
