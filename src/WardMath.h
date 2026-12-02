@@ -72,7 +72,7 @@ namespace Plugin
 	inline constexpr std::size_t      kRows = std::size(kTokens);
 	inline constexpr std::size_t      kRanks = 5;
 	// the rows a worn shield raises (Spellbreaker, the Crusader shields, Reman's): each has its own pick - off, the normal dome
-	// or the 360 dome (ShieldDome; his order 2026-10-08 made it on / off, his yes 2026-10-12 added the dome)
+	// or the 360 dome (ShieldDome)
 	inline constexpr std::array<std::size_t, 3> kShieldRows{ 5, 6, 7 };
 
 	// colors are 0xRRGGBB; the ladder runs from white to one color
@@ -168,9 +168,8 @@ namespace Plugin
 		kPerk = 4,
 	};
 
-	// what one shield's ward does (his yes 2026-10-12, a user report: the Spellbreaker ward should not have to wear the 360
-	// sphere while the spell wards do): no ward, the normal dome, or the 360 dome (needs 360 Ward + its Universal Patch, and
-	// the 360 unlock) - each in that shield's color. Was an on / off switch (2026-10-08).
+	// what one shield's ward does (the Spellbreaker ward need not wear the 360 sphere while the spell wards do): no ward, the
+	// normal dome, or the 360 dome (needs 360 Ward + its Universal Patch, and the 360 unlock) - each in that shield's color
 	enum class ShieldDome : int
 	{
 		kOff = 0,
@@ -181,7 +180,7 @@ namespace Plugin
 	inline constexpr int kOpacityMin = 25;          // lower reads as nearly invisible
 	inline constexpr int kTransparencyDefault = 0;  // his default 2026-10-06 (was 25, 2026-10-03): "transparency 0, opacity 100"
 	inline constexpr int kTransparencyMax = 90;     // the dome's fill facing you keeps at least a tenth: the rim alone reads as no ward
-	inline constexpr int kBrightnessMin = 25;       // the range is centred on 100 (as built): the slider starts in the middle (his call)
+	inline constexpr int kBrightnessMin = 25;       // the range is centred on 100 (as built): the slider starts in the middle
 	inline constexpr int kBrightnessMax = 175;
 
 	// ------------------------------------------------------------------ text
@@ -383,7 +382,7 @@ namespace Plugin
 	}
 
 	// a gold or orange hue (15-60 degrees, at least 35% saturated): the hues whose vapour spikes Community Shaders shades cream
-	// (Aedric FFC420 and Ember FF6A10, his report 2026-10-06; violet, frost, green, pink were fine) - Colors.cpp GoldVapour adds
+	// (Aedric FFC420 and Ember FF6A10; violet, frost, green, pink were fine) - Colors.cpp GoldVapour adds
 	// the lighting pick
 	inline bool GoldHue(Color a_c)
 	{

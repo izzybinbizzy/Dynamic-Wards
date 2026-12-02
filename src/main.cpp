@@ -22,13 +22,13 @@
 //   DevBench.cpp       DevBench's inspect and control (optional)   Text.cpp     form names, form lookups
 //   Arcs.cpp           the ward's strength as a Reticle Arcs bar (its ReticleArcsAPI.h, MIT, copied unchanged)
 //   SKSEMenuFramework.h, DevBenchAPI.*  those mods' own files; DevBenchGlue.h, MenuStyle.h, Translation.h, RuntimeGuard.h,
-//                      FrameCost.h (what each pass costs) and FloorLight* (the Floor Light Fix our lighting mods carry) are copies
+//                      and FrameCost.h (what each pass costs) are copies
 //                      of Tools\Shared Plugin Code, word for word
-//   tests\testwards.cpp the off-game tests of WardMath.h, SettingsText.h and the shared FloorLightChecks.h, built and run by every
+//   tests\testwards.cpp the off-game tests of WardMath.h and SettingsText.h, built and run by every
 //                      SE build of the plugin
 
-#include "FloorLightFix.h"
 #include "Plugin.h"
+#include "FloorLightFix.h"
 #include "Po3Tweaks.h"
 #include "RuntimeGuard.h"
 #include "Translation.h"
@@ -244,6 +244,8 @@ namespace
 			SKSE::log::critical("the data-load work stopped part way: {} - the steps before it keep their work, the rest is not done this session",
 				e.what());
 		}
+		// the 360 unlock's perk list, built here rather than on the menu's render thread - after a stopped load work too
+		(void)WardPerks();
 	}
 
 	void Handle(SKSE::MessagingInterface::Message* a_msg)
@@ -260,12 +262,18 @@ namespace
 		case SKSE::MessagingInterface::kDataLoaded:
 			OnDataLoaded();
 			break;
+		case SKSE::MessagingInterface::kPreLoadGame:
+			// the old world still stands: every body, node and light of it we hold is let go now, not after the new one loaded
+			DropLightsForLoad(true);
+			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
+			SaveLoaded();
 			FrameCost::Reset();  // the worst times start again with each game
 			ApplyAll(kWhyGameLoaded);
 			WakeLights();
 			break;
 		case SKSE::MessagingInterface::kNewGame:
+			DropLightsForLoad(false);
 			FrameCost::Reset();
 			ApplyAll(kWhyNewGame);
 			WakeLights();
@@ -287,9 +295,22 @@ namespace
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::InitInfo info{};
-	// the trampoline holds the hand art hook and the light task note (Others.cpp) and the Floor Light Fix's two
+	// the trampoline holds the hand art hook (Others.cpp) on every game; the light task note (Others.cpp) writes only on Skyrim
+	// 1.6.1170, so any other game asks for the hand art hook's room alone
+	constexpr std::size_t kHandArtBytes = 14;
+	constexpr std::size_t kLightTaskBytes = 14;
+	// the casting light calls RE::Light hooks (Others.cpp ReLightSite), written only while ReLight.dll is loaded: three on AE, two on SE
+	// (34185 +0x407 is AE's alone), never VR
+	constexpr std::size_t kReLightBytes = 3 * 14;
+	constexpr std::size_t kReLightBytesSE = 2 * 14;
+	// the shared Floor Light Fix writes the per-light pass and the queue drain on AE (2 x 14), the drain alone on 1.5.97, none on VR
+	constexpr std::size_t kFloorBytes = FloorLightFix::kTrampolineBytes;
+	constexpr std::size_t kFloorBytesSE = FloorLightFix::kTrampolineBytesSE;
+	const bool            ae1170 = !REL::Module::IsVR() && REL::Module::get().version() == REL::Version{ 1, 6, 1170, 0 };
 	info.trampoline = true;
-	info.trampolineSize = 28 + FloorLightFix::kTrampolineBytes;
+	info.trampolineSize = ae1170 ? kHandArtBytes + kLightTaskBytes + kReLightBytes + kFloorBytes : REL::Module::IsVR() ? kHandArtBytes :
+	                                                                                           REL::Module::IsAE()     ? kHandArtBytes + kReLightBytes + kFloorBytes :
+	                                                                                                                     kHandArtBytes + kReLightBytesSE + kFloorBytesSE;
 	SKSE::Init(a_skse, info);
 	if (!RuntimeGuard::RightGame("Dynamic Wards", "Dynamic Wards", "Dynamic Wards - VR")) {
 		return true;

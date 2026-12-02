@@ -51,7 +51,7 @@ namespace Plugin
 		// ShieldDome per kShieldRows entry (0 off, 1 normal, 2 360); -1 = not set yet - ReadSettingsText always sets it, so only a
 		// table that was never read (a test's) meets ShieldPick's -1 branch
 		std::array<int, kShieldRows.size()> shieldDome{ -1, -1, -1 };
-		// [LeaveAlone]: the plugins whose wards keep their own look (his checklist 585 answer: a list with a tick per mod)
+		// [LeaveAlone]: the plugins whose wards keep their own look
 		std::vector<std::string> leaveAlone{};
 	};
 

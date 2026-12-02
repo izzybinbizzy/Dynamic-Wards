@@ -6,6 +6,7 @@
 // written by the game-free reader and writer the off-game tests run) under one lock, and its accessors.
 
 #include "Plugin.h"
+#include "SettingsFile.h"
 
 namespace Plugin
 {
@@ -14,8 +15,11 @@ namespace Plugin
 		constexpr const char* kPath = "Data/SKSE/Plugins/DynamicWards.ini";
 
 		std::mutex       gLock;
-		SettingsValues   gS;                // under gLock
-		std::atomic_bool gLoaded{ false };  // nothing is saved before the file was read: an early save would write the defaults
+		SettingsValues   gS;                        // under gLock
+		std::atomic_bool gLoaded{ false };          // nothing is saved before the file was read whole: a save would write the defaults over it
+		std::atomic_bool gUnread{ false };          // the file is there and was not read whole: the menu says so
+		std::atomic_bool gAdvancedUnread{ false };  // set once, after gUnreadFiles: an Advanced Settings file was not read whole
+		std::string      gUnreadFiles;              // the files not read whole, by name, written once before gAdvancedUnread
 
 		const char* ShieldDomeName(int a_dome)
 		{
@@ -34,17 +38,30 @@ namespace Plugin
 		for (const auto& warning : r.warnings) {
 			SKSE::log::warn("advanced settings: {}", warning);
 		}
+		if (r.failed) {
+			for (const auto& file : r.unread) {
+				gUnreadFiles += (gUnreadFiles.empty() ? "" : ", ") + file;
+			}
+			gAdvancedUnread.store(true, std::memory_order_release);
+		}
 		gTuning = TuningOf(r.values);
 		SKSE::log::info("advanced settings: {} value(s) of {} read in {}{}", r.read, kAdvancedKnobs.size(), folder.string(),
 			wrote ? "; the file was missing a value and was written whole" : "");
+		SKSE::log::info("advanced settings: {}", AdvancedSettings::Changed(kAdvancedKnobs, r.values));
 	}
 
 	void LoadSettings()
 	{
-		std::ifstream    in(kPath);
-		std::scoped_lock l{ gLock };
-		const auto       read = ReadSettingsText(in, gS);
-		gLoaded = true;
+		// a file that is there and could not be read whole keeps the defaults for this session and is never written over
+		const auto file = SettingsFile::Whole(kPath);
+		if (file.Unreadable()) {
+			SKSE::log::warn("settings: {} is there but {}: the defaults are used this session and the file is left as it is", kPath, file.why);
+		}
+		gUnread = file.Unreadable();
+		std::istringstream in(file.text);
+		std::scoped_lock   l{ gLock };
+		const auto         read = ReadSettingsText(in, gS);
+		gLoaded = !file.Unreadable();
 		SKSE::log::info(
 			"settings: ladder {} ({} stages{}), opacity {}%, transparency {}%, brightness {}%, hand brightness {}%, dome color boost {}%, dome {}, ward light {}, colored lights {}, 360 unlock rule {}{}, "
 			"Crusader shields {}, shield wards Spellbreaker {} Crusader {} Reman {}, always-on ward bar {}, {} mod(s) whose wards keep their own look ({} line(s) read{})",
@@ -55,13 +72,20 @@ namespace Plugin
 			read.old ? "; a 2.x file, carried over" : "");
 	}
 
+	bool SettingsUnread() noexcept { return gUnread.load(std::memory_order_relaxed); }
+
+	std::string AdvancedUnread() { return gAdvancedUnread.load(std::memory_order_acquire) ? gUnreadFiles : std::string{}; }
+
 	// Any thread (the menu queues it onto the main thread; DevBench saves on its own). Written beside the file and moved over
 	// it, as RELight - Spell Addon and Illuminated save theirs: a crash or a full disk mid-write leaves the old file, never half
 	// of one. One save at a time, and each takes its snapshot inside that turn, so the last file written holds the newest settings
 	void SaveSettings()
 	{
 		if (!gLoaded) {
-			SKSE::log::warn("settings: not saved - {} has not been read yet", kPath);
+			static std::atomic_bool told{ false };
+			if (!told.exchange(true)) {
+				SKSE::log::warn("settings: not saved - {} has not been read whole this session", kPath);
+			}
 			return;
 		}
 		static std::mutex  writing;
@@ -324,7 +348,7 @@ namespace Plugin
 	void ApplyScheme(const Scheme& a_scheme)
 	{
 		std::scoped_lock l{ gLock };
-		gS.ladder = a_scheme.ladder & 0xFFFFFF;  // colors only - stages and Reverse are the player's (his rule 2026-10-05)
+		gS.ladder = a_scheme.ladder & 0xFFFFFF;  // colors only - stages and Reverse are the player's
 		for (std::size_t i = 0; i < kRows; ++i) {
 			const Color c = a_scheme.rows[i];
 			if (const auto m = gS.rows[i].mode; m == RowMode::kVanilla || m == RowMode::kStrangeWards || m == RowMode::kStrangeRunes) {

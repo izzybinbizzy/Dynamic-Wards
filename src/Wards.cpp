@@ -493,7 +493,7 @@ namespace Plugin
 			return StrangeRunesRow(a_t.row) && a_t.effect->HasKeywordString("MagicWard");
 		}
 
-		// a ward of a plugin ticked in the Other mods' wards list keeps its own look, for every caster (his checklist 585)
+		// a ward of a plugin ticked in the Other mods' wards list keeps its own look, for every caster
 		bool LeftAloneWard(const Target& a_t)
 		{
 			return a_t.leftAlone;
@@ -1532,20 +1532,29 @@ namespace Plugin
 		return kSlots;
 	}
 
-	std::vector<std::pair<std::string, std::string>> WardPerks()
+	// built once, at data load (main.cpp), so the menu's render thread never walks the forms. The build never throws out: a throw
+	// would leave the static unset and the menu's first call would walk the forms on the render thread
+	const std::vector<std::pair<std::string, std::string>>& WardPerks()
 	{
-		std::vector<std::pair<std::string, std::string>> out;
-		if (auto* dh = RE::TESDataHandler::GetSingleton()) {
-			for (auto* perk : dh->GetFormArray<RE::BGSPerk>()) {
-				const char* n = perk ? perk->GetFullName() : nullptr;
-				if (n && *n && Contains(Lower(n), "ward")) {
-					if (auto id = FormText(perk); !id.empty()) {  // a perk made at run time has no plugin to name it by
-						out.emplace_back(std::move(id), n);
+		static const auto perks = []() {
+			std::vector<std::pair<std::string, std::string>> out;
+			try {
+				if (auto* dh = RE::TESDataHandler::GetSingleton()) {
+					for (auto* perk : dh->GetFormArray<RE::BGSPerk>()) {
+						const char* n = perk ? perk->GetFullName() : nullptr;
+						if (n && *n && Contains(Lower(n), "ward")) {
+							if (auto id = FormText(perk); !id.empty()) {  // a perk made at run time has no plugin to name it by
+								out.emplace_back(std::move(id), n);
+							}
+						}
 					}
 				}
+			} catch (const std::exception& e) {
+				SKSE::log::warn("the 360 unlock's perk list stopped after {} perk(s): {} - the menu offers those", out.size(), e.what());
 			}
-		}
-		return out;
+			return out;
+		}();
+		return perks;
 	}
 
 	namespace

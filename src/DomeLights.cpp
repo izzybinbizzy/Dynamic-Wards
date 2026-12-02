@@ -117,8 +117,11 @@ namespace Plugin
 		std::atomic_bool                             gReadDomes{ false };
 		std::atomic_bool                             gRoundQueued{ false };
 		std::atomic_bool                             gHangAgain{ false };
-		std::atomic_bool                             gAnyLit{ false };
-		std::atomic<std::uint64_t>                   gTicks{ 0 };  // rounds run since data load: none while nothing happens
+		// between a save's pre-load and its post-load: a round would hang lights on the old world's bodies again, so none runs; what was
+		// asked waits, and the post-load's wake reads everything
+		std::atomic_bool           gSaveLoading{ false };
+		std::atomic_bool           gAnyLit{ false };
+		std::atomic<std::uint64_t> gTicks{ 0 };  // rounds run since data load: none while nothing happens
 
 		bool Wanted()
 		{
@@ -668,8 +671,8 @@ namespace Plugin
 			++gTicks;
 			auto* scene = RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0];
 			auto* lists = RE::ProcessLists::GetSingleton();
-			if (!scene || !lists) {
-				// no scene yet (a load, the main menu): what was asked waits for the next round
+			if (!scene || !lists || gSaveLoading.load(std::memory_order_acquire)) {
+				// no scene yet (a load, the main menu), or a save loading: what was asked waits for the next round
 				ReleaseOld();
 				return;
 			}
@@ -727,6 +730,38 @@ namespace Plugin
 	{
 		gHangAgain = true;
 		WakeLights();
+	}
+
+	// A save loading or a new game: the dome lights hold each wearer's body and the hand lights a magic node's parent and the game's own
+	// casting light, so all of them are let go here while the old world still stands, never after the new one loaded (the reload crash's
+	// first suspect). The notes are form ids and effect names only; they go too. The round at the loading screen's end hangs them again
+	void DropLightsForLoad(bool a_saveLoading) noexcept
+	{
+		gSaveLoading.store(a_saveLoading, std::memory_order_release);
+		try {
+			auto* scene = RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0];
+			{
+				std::scoped_lock l{ gLock };
+				DropAll(scene);
+				gDomeWaiting = false;
+				gBodiesMatter = false;
+				gAnyLit = false;
+			}
+			std::scoped_lock l{ gNoteLock };
+			gNotedHands.clear();
+			gGone.clear();
+		} catch (...) {
+			// a lock the system could not give: the loading screen's end drops and hangs every light again
+			try {
+				SKSE::log::warn("dome and hand lights: not let go before the load (a lock was refused) - the loading screen's end does it");
+			} catch (...) {
+			}
+		}
+	}
+
+	void SaveLoaded() noexcept
+	{
+		gSaveLoading.store(false, std::memory_order_release);
 	}
 
 	bool DomeLit() noexcept

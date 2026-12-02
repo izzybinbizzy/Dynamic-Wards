@@ -20,12 +20,11 @@ namespace Plugin
 		return factory ? factory->Create() : nullptr;
 	}
 
-	// the mod each rankless row comes from, named beside it in the menu (his ask 2026-10-05); a rank has none
+	// the mod each rankless row comes from, named beside it in the menu; a rank has none
 	inline constexpr const char* kRowFrom[] = { "", "", "", "", "", "Skyrim", "Knights of the Nine", "Legacy of the Dragonborn", "Better Vampires" };
 
-	// a whole look at once, picked on the Colors page above the colors (his ask 2026-10-05). Each sets the ladder color and
-	// every row's color - colors only: the stages and Reverse stay as the player set them (his rule 2026-10-05: "preset only
-	// changes colors nothing else").
+	// a whole look at once, picked on the Colors page above the colors. Each sets the ladder color and
+	// every row's color - colors only: the stages and Reverse stay as the player set them.
 	struct Scheme
 	{
 		const char* name;
@@ -33,7 +32,7 @@ namespace Plugin
 		Color       ladder;
 		Color       rows[kRows];  // 0 = the row's default (a rank follows the ladder)
 	};
-	// his ask 2026-10-05: "as diverse as possible to avoid intersecting colors". The ladder hues sit about 30 degrees apart round
+	// as diverse as possible, so no two looks meet: the ladder hues sit about 30 degrees apart round
 	// the wheel (crimson 350, ember 25, gold 45, green 135, teal 170, frost 190, the game's blue 220, violet 265, magenta 315);
 	// Vanilla is the game's own ward blue (wardgen WARD_BLUE) on every ward, flat, the way the base game shows them.
 	inline constexpr Scheme kSchemes[] = {
@@ -61,25 +60,25 @@ namespace Plugin
 	inline constexpr const char* kWhyLoadingScreen = "loading screen closed";
 
 	// Wards.cpp: which effects are wards, and what each wears
-	void                                             MakeArt();                       // data load: each row's neutral art, in memory
-	void                                             FindWards();                     // data load: every ward, by the 1.0 table and by what it is
-	void                                             ApplyAll(const char* a_why);     // every dressed ward to what the settings ask for (main thread)
-	void                                             CheckUnlock(const char* a_why);  // re-reads the player's skill or perk; re-applies when it changed
-	bool                                             Has360Ward();                    // the 360 dome can be worn: 360 Ward.esp loaded, 360 Ward Universal Patch SKSE present AND our 360 domes installed
-	bool                                             Missing360Patch();               // 360 Ward.esp loaded, its Universal Patch not
-	bool                                             Missing360Meshes();              // 360 Ward and its patch loaded, but our 360 domes not installed (the installer puts them in only with 360 Ward.esp in the plugin list)
-	bool                                             Unlocked360();
-	bool                                             CrusaderAvailable();
-	bool                                             ShieldFound(std::size_t a_row);  // a shield in this load order raises that row's ward
-	nlohmann::json                                   WardsReport();
-	RE::BGSReferenceEffect*                          FlashFor(RE::EffectSetting* a_effect, RE::Actor* a_caster);  // a_caster: his look's flash (none known: the player's)
-	bool                                             PreviewRow(std::size_t a_row, float a_seconds);              // devbench: the dome this row wears now, on the player (the normal dome of a rank row with worn copies: its looping copy - the cast dome idles as plain art; the 360 dome loops already)
-	std::size_t                                      RowOfModel(std::string_view a_model);                        // a row's or a look's slot; kSlots when not ours
-	std::size_t                                      AlwaysOnWardRow(RE::Actor* a_actor);                         // the row of an always-on ward of ours active on the actor (a held staff's), else kRows
-	std::size_t                                      WardRowOf(const RE::EffectSetting* a_effect);                // the row a ward of ours wears, kRows when it is not one
-	bool                                             AlwaysOnDome(const RE::EffectSetting* a_effect);             // an always-on ward of ours that wears a dome (the Ward strength bar's switch)
-	void                                             InstallAnimationHook();                                      // SKSE's post-load: every character's graph events - a shield's ward at once, a dome's wearer sneaking
-	std::vector<std::pair<std::string, std::string>> WardPerks();
+	void                                                    MakeArt();                       // data load: each row's neutral art, in memory
+	void                                                    FindWards();                     // data load: every ward, by the 1.0 table and by what it is
+	void                                                    ApplyAll(const char* a_why);     // every dressed ward to what the settings ask for (main thread)
+	void                                                    CheckUnlock(const char* a_why);  // re-reads the player's skill or perk; re-applies when it changed
+	bool                                                    Has360Ward();                    // the 360 dome can be worn: 360 Ward.esp loaded, 360 Ward Universal Patch SKSE present AND our 360 domes installed
+	bool                                                    Missing360Patch();               // 360 Ward.esp loaded, its Universal Patch not
+	bool                                                    Missing360Meshes();              // 360 Ward and its patch loaded, but our 360 domes not installed (the installer puts them in only with 360 Ward.esp in the plugin list)
+	bool                                                    Unlocked360();
+	bool                                                    CrusaderAvailable();
+	bool                                                    ShieldFound(std::size_t a_row);  // a shield in this load order raises that row's ward
+	nlohmann::json                                          WardsReport();
+	RE::BGSReferenceEffect*                                 FlashFor(RE::EffectSetting* a_effect, RE::Actor* a_caster);  // a_caster: his look's flash (none known: the player's)
+	bool                                                    PreviewRow(std::size_t a_row, float a_seconds);              // devbench: the dome this row wears now, on the player (the normal dome of a rank row with worn copies: its looping copy - the cast dome idles as plain art; the 360 dome loops already)
+	std::size_t                                             RowOfModel(std::string_view a_model);                        // a row's or a look's slot; kSlots when not ours
+	std::size_t                                             AlwaysOnWardRow(RE::Actor* a_actor);                         // the row of an always-on ward of ours active on the actor (a held staff's), else kRows
+	std::size_t                                             WardRowOf(const RE::EffectSetting* a_effect);                // the row a ward of ours wears, kRows when it is not one
+	bool                                                    AlwaysOnDome(const RE::EffectSetting* a_effect);             // an always-on ward of ours that wears a dome (the Ward strength bar's switch)
+	void                                                    InstallAnimationHook();                                      // SKSE's post-load: every character's graph events - a shield's ward at once, a dome's wearer sneaking
+	const std::vector<std::pair<std::string, std::string>>& WardPerks();
 	struct WardMod
 	{
 		std::string              plugin;
@@ -88,28 +87,29 @@ namespace Plugin
 	std::vector<WardMod> WardMods();  // every plugin (not the base game) that added a ward effect found, A to Z
 
 	// Settings.cpp: DynamicWards.ini, written by the menu
-	void    LoadSettings();
-	void    LoadAdvanced();  // the Advanced Settings file, once at data load, before any light (gTuning)
-	void    SaveSettings();
-	RowMode RowModeOf(std::size_t a_row);
-	Color   RowCustom(std::size_t a_row);
-	void    SetRow(std::size_t a_row, RowMode a_mode, Color a_color);
-	Color   LadderColor();
-	void    SetLadderColor(Color a_color);
-	int     LadderStages();
-	void    SetLadderStages(int a_stages);
-	bool    LadderReversed();
-	void    SetLadderReversed(bool a_on);
-	int     Opacity();  // kOpacityMin-100, percent: the ward art AND its lights (not the casting art - CastingGlow)
-	void    SetOpacity(int a_percent);
-	int     Transparency();  // 0-kTransparencyMax, percent: how much of the domes' facing fill is taken away (0 = as built)
-	void    SetTransparency(int a_percent);
-	int     Brightness();  // kBrightnessMin-kBrightnessMax, percent: the wards' glow AND their lights (100 = as built)
-	void    SetBrightness(int a_percent);
-	float   LightDim();  // what a dome / hit light's strength is multiplied by: opacity x brightness
-	// the casting art (the ward in the hands) and its light have their own slider and nothing else touches them - his rule
-	// 2026-10-05: "opacity should not be affecting casting art brightness, neither should ward brightness ... make it the sole
-	// light handler for casting art, opacity and ward brightness should only be affecting the wards themselves"
+	void                      LoadSettings();
+	void                      LoadAdvanced();  // the Advanced Settings file, once at data load, before any light (gTuning)
+	void                      SaveSettings();
+	[[nodiscard]] bool        SettingsUnread() noexcept;  // the settings file is there and was not read whole: nothing saved this session
+	[[nodiscard]] std::string AdvancedUnread();           // the Advanced Settings files not read whole, by name, or empty: their values are not used
+	RowMode                   RowModeOf(std::size_t a_row);
+	Color                     RowCustom(std::size_t a_row);
+	void                      SetRow(std::size_t a_row, RowMode a_mode, Color a_color);
+	Color                     LadderColor();
+	void                      SetLadderColor(Color a_color);
+	int                       LadderStages();
+	void                      SetLadderStages(int a_stages);
+	bool                      LadderReversed();
+	void                      SetLadderReversed(bool a_on);
+	int                       Opacity();  // kOpacityMin-100, percent: the ward art AND its lights (not the casting art - CastingGlow)
+	void                      SetOpacity(int a_percent);
+	int                       Transparency();  // 0-kTransparencyMax, percent: how much of the domes' facing fill is taken away (0 = as built)
+	void                      SetTransparency(int a_percent);
+	int                       Brightness();  // kBrightnessMin-kBrightnessMax, percent: the wards' glow AND their lights (100 = as built)
+	void                      SetBrightness(int a_percent);
+	float                     LightDim();  // what a dome / hit light's strength is multiplied by: opacity x brightness
+	// the casting art (the ward in the hands) and its light have their own slider and nothing else touches them: opacity and
+	// ward brightness affect only the wards themselves
 	int                          CastingGlow();  // the menu's Hand Brightness (ini key CastingGlow), kBrightnessMin-kBrightnessMax, percent (100 = as built)
 	void                         SetCastingGlow(int a_percent);
 	int                          DomeBoost();  // the menu's Dome color boost, 0-100 percent (0 = off): gold / yellow / green domes deepened
@@ -164,6 +164,7 @@ namespace Plugin
 	void           LiveRecolor();                                                                                            // the menu, while a color is dragged: the wards (and a dome on screen) follow it, throttled
 	nlohmann::json ColorsReport();
 	void           SetDomeKeptTest(int a_percent);  // devbench only, never saved: the domes' screen correction, -1 = the default
+	void           SetPaletteRetryTest(bool a_on);  // devbench only, never saved: a copy made while its row's palette is still neutral asks for an apply
 	void           ReleaseOld();                    // the palettes a recolor replaced and the copies nothing shows any more (each round of the lights)
 
 	// every effect-shader block under a_root that has a material, in scene-graph order - one walk for every reader, so a
@@ -205,6 +206,8 @@ namespace Plugin
 	};
 	void           StartDomeLights();                                                 // data load, after MakeArt
 	void           HangLightsAgain() noexcept;                                        // any thread: a loading screen ended - every light of ours is made again
+	void           DropLightsForLoad(bool a_saveLoading) noexcept;                    // main thread, SKSE's pre-load (true) and new game: every hold let go in the old world
+	void           SaveLoaded() noexcept;                                             // main thread, SKSE's post-load (worked or not): rounds run again
 	void           WakeLights() noexcept;                                             // any thread: a load or a setting - one round reads every dome and everyone's hands
 	void           NoteDome() noexcept;                                               // any thread: a ward of ours is ending - one round reads the domes
 	void           NoteDomeStart(const RE::ModelReferenceEffect* a_effect) noexcept;  // any thread: that art effect of ours started
@@ -263,15 +266,23 @@ namespace Plugin
 	inline void Guarded(const char* a_where, F&& a_work) noexcept
 	{
 		static std::atomic<bool> told{ false };
+		// the log line itself can throw (low memory, the very case that threw), and a throw out of this noexcept function ends the
+		// game: each line is guarded too
 		try {
 			std::forward<F>(a_work)();
 		} catch (const std::exception& e) {
 			if (!told.exchange(true)) {
-				SKSE::log::error("{}: stopped by an error ({}); later ones here are skipped quietly", a_where, e.what());
+				try {
+					SKSE::log::error("{}: stopped by an error ({}); later ones here are skipped quietly", a_where, e.what());
+				} catch (...) {
+				}
 			}
 		} catch (...) {
 			if (!told.exchange(true)) {
-				SKSE::log::error("{}: stopped by an unknown error; later ones here are skipped quietly", a_where);
+				try {
+					SKSE::log::error("{}: stopped by an unknown error; later ones here are skipped quietly", a_where);
+				} catch (...) {
+				}
 			}
 		}
 	}

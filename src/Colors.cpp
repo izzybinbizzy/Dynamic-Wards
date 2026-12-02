@@ -20,8 +20,8 @@
 //   4. its BRIGHTNESS: every block's glow strength (emissive multiple), by Ward brightness (the ward in the hands: Hand
 //      Brightness) - the lights follow it.
 //   5. its TRANSPARENCY (domes only): a dome's FILL - a falloff block more opaque facing you than at its rim (the 360 dome's
-//      cloud layer, 90% facing you) - loses that much of its facing opacity; the rim and the glow stay (his ask 2026-10-03,
-//      tested on ENB, Vanilla and Community Shaders).
+//      cloud layer, 90% facing you) - loses that much of its facing opacity; the rim and the glow stay (tested on ENB,
+//      Vanilla and Community Shaders).
 // A colour controller writes its block's emissive from the keys of the model's sequences every frame (clearing kActive
 // does not stop the sequence that drives it). A controller a sequence names never comes off the cached model: a copy's
 // sequence then keeps the model's own controller and blend interpolator (NiControllerSequence::ProcessClone keeps a pointer
@@ -608,7 +608,6 @@ namespace Plugin
 			}
 			fresh->CopyMembers(mat);
 			// the ward in the hands answers to the casting glow slider alone; opacity and ward brightness are the wards' own
-			// (his rule 2026-10-05)
 			const float glow = a_hand ? a_look.castingGlow : a_look.wardGlow;
 			const float alpha = a_hand ? 1.0f : a_look.wardAlpha;
 			a_plainVapour = a_blk.vapourOne && a_look.goldVapour;
@@ -807,6 +806,23 @@ namespace Plugin
 			return painted;
 		}
 
+		// a test switch (devbench only, never saved): a palette whose texture was not loaded when the colors were applied stays neutral
+		// (white) until the next apply; with this on, a copy made while its row holds such a palette asks for one apply on the main thread
+		std::atomic_bool         gPaletteRetryTest{ false };
+		std::atomic_bool         gPaletteRetryQueued{ false };
+		std::atomic<std::size_t> gPaletteRetriesQueued{ 0 };
+		// a palette left behind by the row's live look: its color, its screen correction or its lighting (PaintPalettes' own test)
+		bool StalePalette(const Row& a_row)
+		{
+			if (a_row.live.c == 0xFFFFFFFF) {
+				return false;
+			}
+			return std::ranges::any_of(a_row.palettes, [&](const Palette& a_p) {
+				const float want = a_p.hand ? 0.0f : a_row.live.kept;
+				return a_p.applied != a_row.live.c || a_p.kept != want || a_p.lighting != a_row.live.lighting;
+			});
+		}
+
 		// Every art object's model is copied through this call, an art effect's and a ward in the hand alike (the game's BGSArtObjectCloneTask): the
 		// copy of an art of ours is painted once here, before the game shows it. On whichever thread the game makes it; only this thread holds it yet
 		struct CloneHook
@@ -814,12 +830,27 @@ namespace Plugin
 			static RE::NiAVObject* thunk(RE::BGSArtObject* a_self, RE::TESObjectREFR* a_ref, std::uintptr_t a_arg)
 			{
 				auto* copy = func(a_self, a_ref, a_arg);
-				if (copy && gReady) {
-					const FrameCost::Scope cost{ 2, "a model copied (each art object copied)" };
-					Guarded("a new ward copy", [a_self, copy]() {
-						if (const auto art = gArtOf.find(a_self); art != gArtOf.end()) {
+				// the idle test first: every art copy of every mod passes here, and only ours is timed or guarded
+				const auto art = copy && gReady ? gArtOf.find(a_self) : gArtOf.end();
+				if (art != gArtOf.end()) {
+					const FrameCost::Scope cost{ 2, "a model copied (each art object of ours copied)" };
+					Guarded("a new ward copy", [copy, art]() {
+						bool stale = false;
+						{
 							std::scoped_lock l{ gLock };
 							gNewCopies += PaintStale(copy, art->second) ? 1 : 0;
+							stale = gPaletteRetryTest.load(std::memory_order_relaxed) && StalePalette(gRows[art->second.slot]);
+						}
+						// one apply waits at a time; only a newly sent one is counted (CodeRabbit on #42)
+						if (stale && !gPaletteRetryQueued.exchange(true)) {
+							if (Later("palette retry", []() {
+									gPaletteRetryQueued = false;
+									ApplyColors(false);
+								})) {
+								gPaletteRetriesQueued.fetch_add(1, std::memory_order_relaxed);
+							} else {
+								gPaletteRetryQueued = false;
+							}
 						}
 					});
 				}
@@ -929,6 +960,12 @@ namespace Plugin
 		SKSE::log::info("colors: a ward copy is painted as the game makes it (the art object's copy hook is in)");
 	}
 
+	void SetPaletteRetryTest(bool a_on)
+	{
+		gPaletteRetryTest = a_on;
+		SKSE::log::info("colors: the palette retry test switch {}", a_on ? "on" : "off");
+	}
+
 	nlohmann::json ColorsReport()
 	{
 		std::scoped_lock l{ gLock };
@@ -957,7 +994,8 @@ namespace Plugin
 		for (const auto& c : gCopies) {
 			shared += c.shared;
 		}
-		return { { "sharedColourTracks", shared }, { "copiesNotedSinceLoad", gCopiesNoted }, { "sharedColourTracksSinceLoad", gSharedSeen },
+		return { { "paletteRetryTest", gPaletteRetryTest.load() }, { "paletteRetriesQueued", gPaletteRetriesQueued.load() }, { "sharedColourTracks", shared },
+			{ "copiesNotedSinceLoad", gCopiesNoted }, { "sharedColourTracksSinceLoad", gSharedSeen },
 			{ "sharedColourTracksMostOnACopy", gSharedMost }, { "swaps", gSwaps }, { "swapFails", gSwapFails }, { "glowEdits", gEdits }, { "liveDomes", gLiveDomes }, { "newCopies", gNewCopies },
 			{ "copies", gCopies.size() }, { "missingModels", gMissing }, { "domeKept", DomeKept() },
 			{ "goldVapour", { { "blocks", gGoldVapourBlocks }, { "texture", gGoldVapour != nullptr } } }, { "lastProblem", gLastProblem }, { "rows", std::move(rows) } };
