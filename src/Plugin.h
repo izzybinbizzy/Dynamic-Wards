@@ -87,27 +87,27 @@ namespace Plugin
 	std::vector<WardMod> WardMods();  // every plugin (not the base game) that added a ward effect found, A to Z
 
 	// Settings.cpp: DynamicWards.ini, written by the menu
-	void               LoadSettings();
-	void               LoadAdvanced();  // the Advanced Settings file, once at data load, before any light (gTuning)
-	void               SaveSettings();
-	[[nodiscard]] bool SettingsUnread() noexcept;  // the settings file is there and was not read whole: nothing saved this session
-	[[nodiscard]] bool AdvancedUnread() noexcept;  // an Advanced Settings file was not read whole: its values are not used
-	RowMode            RowModeOf(std::size_t a_row);
-	Color              RowCustom(std::size_t a_row);
-	void               SetRow(std::size_t a_row, RowMode a_mode, Color a_color);
-	Color              LadderColor();
-	void               SetLadderColor(Color a_color);
-	int                LadderStages();
-	void               SetLadderStages(int a_stages);
-	bool               LadderReversed();
-	void               SetLadderReversed(bool a_on);
-	int                Opacity();  // kOpacityMin-100, percent: the ward art AND its lights (not the casting art - CastingGlow)
-	void               SetOpacity(int a_percent);
-	int                Transparency();  // 0-kTransparencyMax, percent: how much of the domes' facing fill is taken away (0 = as built)
-	void               SetTransparency(int a_percent);
-	int                Brightness();  // kBrightnessMin-kBrightnessMax, percent: the wards' glow AND their lights (100 = as built)
-	void               SetBrightness(int a_percent);
-	float              LightDim();  // what a dome / hit light's strength is multiplied by: opacity x brightness
+	void                      LoadSettings();
+	void                      LoadAdvanced();  // the Advanced Settings file, once at data load, before any light (gTuning)
+	void                      SaveSettings();
+	[[nodiscard]] bool        SettingsUnread() noexcept;  // the settings file is there and was not read whole: nothing saved this session
+	[[nodiscard]] std::string AdvancedUnread();           // the Advanced Settings files not read whole, by name, or empty: their values are not used
+	RowMode                   RowModeOf(std::size_t a_row);
+	Color                     RowCustom(std::size_t a_row);
+	void                      SetRow(std::size_t a_row, RowMode a_mode, Color a_color);
+	Color                     LadderColor();
+	void                      SetLadderColor(Color a_color);
+	int                       LadderStages();
+	void                      SetLadderStages(int a_stages);
+	bool                      LadderReversed();
+	void                      SetLadderReversed(bool a_on);
+	int                       Opacity();  // kOpacityMin-100, percent: the ward art AND its lights (not the casting art - CastingGlow)
+	void                      SetOpacity(int a_percent);
+	int                       Transparency();  // 0-kTransparencyMax, percent: how much of the domes' facing fill is taken away (0 = as built)
+	void                      SetTransparency(int a_percent);
+	int                       Brightness();  // kBrightnessMin-kBrightnessMax, percent: the wards' glow AND their lights (100 = as built)
+	void                      SetBrightness(int a_percent);
+	float                     LightDim();  // what a dome / hit light's strength is multiplied by: opacity x brightness
 	// the casting art (the ward in the hands) and its light have their own slider and nothing else touches them: opacity and
 	// ward brightness affect only the wards themselves
 	int                          CastingGlow();  // the menu's Hand Brightness (ini key CastingGlow), kBrightnessMin-kBrightnessMax, percent (100 = as built)

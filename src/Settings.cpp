@@ -18,7 +18,8 @@ namespace Plugin
 		SettingsValues   gS;                        // under gLock
 		std::atomic_bool gLoaded{ false };          // nothing is saved before the file was read whole: a save would write the defaults over it
 		std::atomic_bool gUnread{ false };          // the file is there and was not read whole: the menu says so
-		std::atomic_bool gAdvancedUnread{ false };  // an Advanced Settings file is there and was not read whole: the menu says so
+		std::atomic_bool gAdvancedUnread{ false };  // set once, after gUnreadFiles: an Advanced Settings file was not read whole
+		std::string      gUnreadFiles;              // the files not read whole, by name, written once before gAdvancedUnread
 
 		const char* ShieldDomeName(int a_dome)
 		{
@@ -37,7 +38,12 @@ namespace Plugin
 		for (const auto& warning : r.warnings) {
 			SKSE::log::warn("advanced settings: {}", warning);
 		}
-		gAdvancedUnread = r.failed;
+		if (r.failed) {
+			for (const auto& file : r.unread) {
+				gUnreadFiles += (gUnreadFiles.empty() ? "" : ", ") + file;
+			}
+			gAdvancedUnread.store(true, std::memory_order_release);
+		}
 		gTuning = TuningOf(r.values);
 		SKSE::log::info("advanced settings: {} value(s) of {} read in {}{}", r.read, kAdvancedKnobs.size(), folder.string(),
 			wrote ? "; the file was missing a value and was written whole" : "");
@@ -68,7 +74,7 @@ namespace Plugin
 
 	bool SettingsUnread() noexcept { return gUnread.load(std::memory_order_relaxed); }
 
-	bool AdvancedUnread() noexcept { return gAdvancedUnread.load(std::memory_order_relaxed); }
+	std::string AdvancedUnread() { return gAdvancedUnread.load(std::memory_order_acquire) ? gUnreadFiles : std::string{}; }
 
 	// Any thread (the menu queues it onto the main thread; DevBench saves on its own). Written beside the file and moved over
 	// it, as RELight - Spell Addon and Illuminated save theirs: a crash or a full disk mid-write leaves the old file, never half
