@@ -91,6 +91,7 @@ namespace Plugin
 	void               LoadAdvanced();  // the Advanced Settings file, once at data load, before any light (gTuning)
 	void               SaveSettings();
 	[[nodiscard]] bool SettingsUnread() noexcept;  // the settings file is there and was not read whole: nothing saved this session
+	[[nodiscard]] bool AdvancedUnread() noexcept;  // an Advanced Settings file was not read whole: its values are not used
 	RowMode            RowModeOf(std::size_t a_row);
 	Color              RowCustom(std::size_t a_row);
 	void               SetRow(std::size_t a_row, RowMode a_mode, Color a_color);
