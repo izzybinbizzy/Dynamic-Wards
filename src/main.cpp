@@ -305,7 +305,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	constexpr std::size_t kReLightBytesSE = 2 * 14;
 	// the shared Floor Light Fix writes the per-light pass and the queue drain on AE (2 x 14), the drain alone on 1.5.97, none on VR
 	constexpr std::size_t kFloorBytes = FloorLightFix::kTrampolineBytes;
-	constexpr std::size_t kFloorBytesSE = FloorLightFix::kTrampolineBytes - 14;
+	constexpr std::size_t kFloorBytesSE = FloorLightFix::kTrampolineBytesSE;
 	const bool            ae1170 = !REL::Module::IsVR() && REL::Module::get().version() == REL::Version{ 1, 6, 1170, 0 };
 	info.trampoline = true;
 	info.trampolineSize = ae1170 ? kHandArtBytes + kLightTaskBytes + kReLightBytes + kFloorBytes : REL::Module::IsVR() ? kHandArtBytes :
