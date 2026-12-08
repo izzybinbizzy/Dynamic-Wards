@@ -52,10 +52,12 @@ namespace Plugin
 
 	void LoadSettings()
 	{
-		// a file that is there and could not be read whole keeps the defaults for this session and is never written over
+		// a file that is there and could not be read whole keeps the defaults for this session (a damaged one its own values) and is
+		// never written over
 		const auto file = SettingsFile::Whole(kPath);
 		if (file.Unreadable()) {
-			SKSE::log::warn("settings: {} is there but {}: the defaults are used this session and the file is left as it is", kPath, file.why);
+			SKSE::log::warn("settings: {} is there but {}: {} this session and the file is left as it is", kPath, file.why,
+				file.Damaged() ? "its values are used" : "the defaults are used");
 		}
 		gUnread = file.Unreadable();
 		std::istringstream in(file.text);
@@ -97,15 +99,10 @@ namespace Plugin
 		}
 		const std::string tmp = std::string(kPath) + ".tmp";
 		std::error_code   ec;
-		{
-			std::ofstream file(tmp, std::ios::trunc);
-			file << out.str();
-			file.close();
-			if (!file) {
-				SKSE::log::warn("settings: {} could not be written", kPath);
-				std::filesystem::remove(tmp, ec);
-				return;
-			}
+		if (const int cause = SettingsFile::WriteText(tmp, out.str(), true); cause != 0) {
+			SKSE::log::warn("settings: {} could not be written ({})", kPath, SettingsFile::Cause(cause));
+			std::filesystem::remove(tmp, ec);
+			return;
 		}
 		if (std::filesystem::rename(tmp, kPath, ec); ec) {
 			SKSE::log::warn("settings: {} could not be replaced ({})", kPath, ec.message());
