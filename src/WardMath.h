@@ -626,6 +626,20 @@ namespace Plugin
 		return (art(first) >= 0 && art(first) == task(second)) || (task(first) >= 0 && task(first) == art(second));
 	}
 
+	// the wards a re-dress after another mod's swap may re-equip now: each changed one not sent since the last art check found nothing
+	// swapped (a_sent), so a mod that swaps at every equip is answered once and never loops
+	template <class Set>
+	[[nodiscard]] Set SwapSendNow(Set& a_sent, const Set& a_changed)
+	{
+		Set out;
+		for (const auto& e : a_changed) {
+			if (a_sent.insert(e).second) {
+				out.insert(e);
+			}
+		}
+		return out;
+	}
+
 	// the events a graph sends as its posture changes: tailSneakIdle, tailMTIdle, tailCombatIdle and so on. In any case: the game's string pool
 	// keeps the casing it saw first
 	[[nodiscard]] inline bool PostureTag(std::string_view a_tag)

@@ -16,6 +16,7 @@
 #include <bit>
 #include <cstdint>
 #include <cstdio>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -38,7 +39,7 @@ namespace
 #define CHECK(x) Check((x), #x, __LINE__)
 
 	// the fewest checks a whole run makes (raise it when checks are added; lower it only when checks are removed on purpose)
-	constexpr int kFloor = 300 + 8 + 8 + 3 + 3 + FloorLightChecks::kCount + AdvancedSettingsChecks::kCount + AdvancedSettingsChecks::kTableCount +
+	constexpr int kFloor = 300 + 8 + 8 + 3 + 3 + 3 + FloorLightChecks::kCount + AdvancedSettingsChecks::kCount + AdvancedSettingsChecks::kTableCount +
 	                       AdvancedSettingsChecks::kShippedCount + Po3TweaksChecks::kCount + SettingsFileChecks::kCount;
 
 	using namespace Plugin;
@@ -686,6 +687,16 @@ namespace
 		CHECK(!passes(B{}));
 	}
 
+	// a hand re-equipped after another mod's swap: each changed ward once, again only after the list was cleared
+	void SwappedHands()
+	{
+		std::set<int> sent;
+		CHECK((SwapSendNow(sent, std::set<int>{ 1, 2 }) == std::set<int>{ 1, 2 }) && (sent == std::set<int>{ 1, 2 }));
+		CHECK((SwapSendNow(sent, std::set<int>{ 2, 3 }) == std::set<int>{ 3 }) && SwapSendNow(sent, std::set<int>{ 1, 2, 3 }).empty());
+		sent.clear();
+		CHECK((SwapSendNow(sent, std::set<int>{ 2 }) == std::set<int>{ 2 }) && SwapSendNow(sent, std::set<int>{}).empty());
+	}
+
 	// the Advanced Settings file: the shared reader and writer, this mod's knobs, the file the download ships, and the values read
 	void Advanced()
 	{
@@ -712,6 +723,7 @@ int main()
 	Lights();
 	ScreenColor();
 	HandClone();
+	SwappedHands();
 	Posture();
 	Advanced();
 	Po3TweaksChecks::Run(Check);  // powerofthree's Tweaks: a form key's two spellings, its ini switch, the verdict, both paths

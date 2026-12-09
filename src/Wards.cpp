@@ -1018,6 +1018,12 @@ namespace Plugin
 		return loaded;
 	}
 
+	namespace
+	{
+		// the wards whose hand a re-dress after another mod's swap re-equipped, until an art check finds nothing swapped (gLock)
+		std::unordered_set<const RE::EffectSetting*> gSwapSent;
+	}
+
 	// another mod's script can swap a dressed ward's art after we dressed it (Strange Runes does at every load and on its MCM):
 	// looked at when that can happen - a menu closing, her drawing her hands, casting or blocking, any caster's ward starting - and a swapped
 	// ward is dressed again; otherwise the 360 unlock is read again (one actor value, an apply
@@ -1044,6 +1050,9 @@ namespace Plugin
 				if ((w.cast && e.castingArt != w.cast) || (w.hit && e.hitEffectArt != w.hit) || (w.ench && e.enchantEffectArt != w.ench)) {
 					++swapped;
 				}
+			}
+			if (!swapped) {
+				gSwapSent.clear();
 			}
 		}
 		if (swapped) {
@@ -1221,9 +1230,23 @@ namespace Plugin
 			return out;
 		}
 
+		// a hand in the middle of a cast: a re-equip would end the cast, so it keeps its art until the next menu or devbench apply
+		[[nodiscard]] bool HandCasting(std::int32_t a_hand)
+		{
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* caster = player ? player->GetActorRuntimeData().magicCasters[a_hand] : nullptr;
+			if (!caster || !caster->currentSpell) {
+				return false;
+			}
+			using S = RE::MagicCaster::State;
+			const auto state = caster->state.get();
+			return state == S::kCasting || state == S::kCharging || state == S::kReady;
+		}
+
 		// a ward already in the hand takes its new art now, not at the next equip: the casting art a background apply swapped is
 		// taken by a menu or devbench apply, which re-equips only the hands it changed, and dropped by a load, a new game or a
-		// loading screen, which equip everything afresh. Every other apply (the re-dress after another mod swapped the art, an
+		// loading screen, which equip everything afresh. The re-dress after another mod swapped the art re-equips a hand that already
+		// holds the swapped ward (it was drawn in the other mod's art), once per ward and never mid-cast. Every other apply (an
 		// unlock check) keeps it for the next menu or devbench apply
 		// gLock held, after the colors were applied
 		std::vector<HandCall> HandsAfterColors(std::string_view a_why, std::unordered_set<const RE::EffectSetting*> a_castChanged)
@@ -1235,8 +1258,23 @@ namespace Plugin
 				gCastPending.clear();
 				return HandsToRefresh(a_castChanged);
 			}
+			if (a_why == kWhyArtSwapped) {
+				auto hands = HandsToRefresh(SwapSendNow(gSwapSent, a_castChanged));
+				// a casting hand may hold the same ward as a re-equipped one: then everything stays for the next menu or devbench apply
+				const bool held = std::erase_if(hands, [](const HandCall& a_call) { return HandCasting(a_call.hand); }) != 0;
+				for (const auto& call : held ? std::vector<HandCall>{} : hands) {
+					for (const auto* e : call.spell->effects) {
+						if (e) {
+							a_castChanged.erase(e->baseEffect);
+						}
+					}
+				}
+				gCastPending.insert(a_castChanged.begin(), a_castChanged.end());
+				return hands;
+			}
 			if (fresh) {
 				gCastPending.clear();
+				gSwapSent.clear();
 			} else {
 				gCastPending.insert(a_castChanged.begin(), a_castChanged.end());
 			}
