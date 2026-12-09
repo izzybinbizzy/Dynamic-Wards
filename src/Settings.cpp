@@ -18,6 +18,7 @@ namespace Plugin
 		SettingsValues   gS;                        // under gLock
 		std::atomic_bool gLoaded{ false };          // nothing is saved before the file was read whole: a save would write the defaults over it
 		std::atomic_bool gUnread{ false };          // the file is there and was not read whole: the menu says so
+		std::atomic_bool gDamaged{ false };         // held unread only for a few letters that are not UTF-8: its values are used
 		std::atomic_bool gAdvancedUnread{ false };  // set once, after gUnreadFiles: an Advanced Settings file was not read whole
 		std::string      gUnreadFiles;              // the files not read whole, by name, written once before gAdvancedUnread
 
@@ -60,6 +61,7 @@ namespace Plugin
 				file.Damaged() ? "its values are used" : "the defaults are used");
 		}
 		gUnread = file.Unreadable();
+		gDamaged = file.Damaged();
 		std::istringstream in(file.text);
 		std::scoped_lock   l{ gLock };
 		const auto         read = ReadSettingsText(in, gS);
@@ -75,6 +77,8 @@ namespace Plugin
 	}
 
 	bool SettingsUnread() noexcept { return gUnread.load(std::memory_order_relaxed); }
+
+	bool SettingsDamaged() noexcept { return gDamaged.load(std::memory_order_relaxed); }
 
 	std::string AdvancedUnread() { return gAdvancedUnread.load(std::memory_order_acquire) ? gUnreadFiles : std::string{}; }
 

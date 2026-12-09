@@ -309,7 +309,9 @@ namespace Plugin
 		// the settings file held unread: a change works this session and is not saved, and the player is told so on each page as in the log
 		void DrawUnreadNotice()
 		{
-			if (SettingsUnread()) {
+			if (SettingsDamaged()) {
+				MenuStyle::Warning(T("A settings file of this mod has a few letters that are not UTF-8 text (the log names it). Its values are used, but changes made here work only for this session and are not saved, and the file is left as it was. Saving the file again as UTF-8 clears this."));
+			} else if (SettingsUnread()) {
 				MenuStyle::Warning(T("A settings file of this mod could not be read (the log names it). Changes made here work for this session but are not saved, and the file is left as it was."));
 			}
 			if (const auto unread = AdvancedUnread(); !unread.empty()) {
