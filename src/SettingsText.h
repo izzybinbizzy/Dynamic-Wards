@@ -20,6 +20,9 @@
 
 namespace Plugin
 {
+	// the mark SettingsFile writes for each byte that was no UTF-8 (U+FFFD): a text value holding it is damaged and skipped
+	inline constexpr std::string_view kDamageMark = "\xEF\xBF\xBD";
+
 	struct RowPick
 	{
 		RowMode mode = RowMode::kDefault;
@@ -318,7 +321,9 @@ namespace Plugin
 				} else if (is("Unlock360")) {
 					a_out.unlock = static_cast<Unlock>(std::clamp(v, 0, 4));
 				} else if (is("Unlock360Perk")) {
-					a_out.perk = val;
+					if (val.find(kDamageMark) == std::string_view::npos) {
+						a_out.perk = val;
+					}
 				} else if (is("CrusaderShields")) {
 					a_out.crusader = v != 0;
 				} else if (is("KeepStrangeRunesWards")) {
