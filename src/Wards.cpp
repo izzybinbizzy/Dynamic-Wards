@@ -1260,8 +1260,9 @@ namespace Plugin
 			}
 			if (a_why == kWhyArtSwapped) {
 				auto hands = HandsToRefresh(SwapSendNow(gSwapSent, a_castChanged));
-				std::erase_if(hands, [](const HandCall& a_call) { return HandCasting(a_call.hand); });
-				for (const auto& call : hands) {
+				// a casting hand may hold the same ward as a re-equipped one: then everything stays for the next menu or devbench apply
+				const bool held = std::erase_if(hands, [](const HandCall& a_call) { return HandCasting(a_call.hand); }) != 0;
+				for (const auto& call : held ? std::vector<HandCall>{} : hands) {
 					for (const auto* e : call.spell->effects) {
 						if (e) {
 							a_castChanged.erase(e->baseEffect);
