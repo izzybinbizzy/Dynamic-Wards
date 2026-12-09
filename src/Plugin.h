@@ -93,6 +93,7 @@ namespace Plugin
 	[[nodiscard]] bool        SettingsUnread() noexcept;   // the settings file is there and was not read whole: nothing saved this session
 	[[nodiscard]] bool        SettingsDamaged() noexcept;  // held unread only for a few letters that are not UTF-8: its values are used
 	[[nodiscard]] std::string AdvancedUnread();            // the Advanced Settings files not read whole, by name, or empty: their values are not used
+	[[nodiscard]] bool        AdvancedDamaged() noexcept;  // an Advanced Settings file read with a few letters that are not UTF-8: its readable values used
 	RowMode                   RowModeOf(std::size_t a_row);
 	Color                     RowCustom(std::size_t a_row);
 	void                      SetRow(std::size_t a_row, RowMode a_mode, Color a_color);

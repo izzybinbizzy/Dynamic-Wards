@@ -365,6 +365,9 @@ namespace
 		CHECK(Read("[Settings]\nLadderColor=zz\n").ladder == Color{ 0x2468FF });
 		CHECK(Read("[Settings]\nLadderColor=#7a3cff\n").ladder == Color{ 0x7A3CFF });
 		CHECK(Read("[Settings]\nUnlock360Perk=0x58F7A~Skyrim.esm\n").perk == "0x58F7A~Skyrim.esm");
+		// a damaged perk name is skipped: the one an earlier line gave stays, else none
+		CHECK(Read("[Settings]\nUnlock360Perk=0x58F7A~Skyrim.esm\nUnlock360Perk=0x58F\xEF\xBF\xBD~Skyrim.esm\n").perk == "0x58F7A~Skyrim.esm");
+		CHECK(Read("[Settings]\nUnlock360Perk=0x58F\xEF\xBF\xBD~Skyrim.esm\n").perk.empty());
 		CHECK(Read("; a comment\n# another\n[Settings]\nWardLight=0\n").light == false);
 		CHECK(Read("Opacity=50\n").opacity == 100);                 // a key outside its section is not read as a setting
 		CHECK(Read("[Settings]\r\nOpacity=40\r\n").opacity == 40);  // a file saved with Windows line ends

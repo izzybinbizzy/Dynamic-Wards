@@ -15,12 +15,13 @@ namespace Plugin
 		constexpr const char* kPath = "Data/SKSE/Plugins/DynamicWards.ini";
 
 		std::mutex       gLock;
-		SettingsValues   gS;                        // under gLock
-		std::atomic_bool gLoaded{ false };          // nothing is saved before the file was read whole: a save would write the defaults over it
-		std::atomic_bool gUnread{ false };          // the file is there and was not read whole: the menu says so
-		std::atomic_bool gDamaged{ false };         // held unread only for a few letters that are not UTF-8: its values are used
-		std::atomic_bool gAdvancedUnread{ false };  // set once, after gUnreadFiles: an Advanced Settings file was not read whole
-		std::string      gUnreadFiles;              // the files not read whole, by name, written once before gAdvancedUnread
+		SettingsValues   gS;                         // under gLock
+		std::atomic_bool gLoaded{ false };           // nothing is saved before the file was read whole: a save would write the defaults over it
+		std::atomic_bool gUnread{ false };           // the file is there and was not read whole: the menu says so
+		std::atomic_bool gDamaged{ false };          // held unread only for a few letters that are not UTF-8: its values are used
+		std::atomic_bool gAdvancedUnread{ false };   // set once, after gUnreadFiles: an Advanced Settings file was not read whole
+		std::atomic_bool gAdvancedDamaged{ false };  // set once: an Advanced Settings file was read with a few letters that are not UTF-8
+		std::string      gUnreadFiles;               // the files not read whole, by name, written once before gAdvancedUnread
 
 		const char* ShieldDomeName(int a_dome)
 		{
@@ -44,6 +45,9 @@ namespace Plugin
 				gUnreadFiles += (gUnreadFiles.empty() ? "" : ", ") + file;
 			}
 			gAdvancedUnread.store(true, std::memory_order_release);
+		}
+		if (r.damaged) {
+			gAdvancedDamaged.store(true, std::memory_order_release);
 		}
 		gTuning = TuningOf(r.values);
 		SKSE::log::info("advanced settings: {} value(s) of {} read in {}{}", r.read, kAdvancedKnobs.size(), folder.string(),
@@ -81,6 +85,7 @@ namespace Plugin
 	bool SettingsDamaged() noexcept { return gDamaged.load(std::memory_order_relaxed); }
 
 	std::string AdvancedUnread() { return gAdvancedUnread.load(std::memory_order_acquire) ? gUnreadFiles : std::string{}; }
+	bool        AdvancedDamaged() noexcept { return gAdvancedDamaged.load(std::memory_order_acquire); }
 
 	// Any thread (the menu queues it onto the main thread; DevBench saves on its own). Written beside the file and moved over
 	// it, as RELight - Spell Addon and Illuminated save theirs: a crash or a full disk mid-write leaves the old file, never half
