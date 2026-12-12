@@ -152,13 +152,19 @@ namespace DevBenchGlue
 	inline json NotRunYet()
 	{
 		return json{ { "ok", true }, { "queued", true },
-			{ "note", "the game has not run it yet (loading or paused); it runs on the next frame - read inspect to see it" } };
+			{ "note",
+				"the game has not finished it yet (loading or paused): it was not cancelled and runs on the main thread - read "
+				"inspect to see it before asking again" } };
 	}
 
-	// topic is "<mod>.<what>"; nothing happens without DevBench
-	inline void Emit(const char* a_topic, const json& a_payload)
+	// topic is "<mod>.<what>"; nothing happens without DevBench. A diagnostic event is called from game callbacks and SKSE tasks: a
+	// text it cannot build (no memory) drops the event, never ends the caller
+	inline void Emit(const char* a_topic, const json& a_payload) noexcept
 	{
-		if (auto* devbench = DevBenchAPI::GetDevBenchInterface001())
-			devbench->EmitEvent(a_topic, Dump(a_payload).c_str());
+		try {
+			if (auto* devbench = DevBenchAPI::GetDevBenchInterface001())
+				devbench->EmitEvent(a_topic, Dump(a_payload).c_str());
+		} catch (...) {
+		}
 	}
 }

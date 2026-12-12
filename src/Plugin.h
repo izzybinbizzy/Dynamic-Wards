@@ -142,6 +142,9 @@ namespace Plugin
 	std::size_t                  RunesLitRow(const RE::EffectSetting* a_effect);  // a ward left to Strange Runes or Vanilla whose Strange Runes light we replace: its rank, else kRows
 	void                         CheckArt(const char* a_why);                     // main thread: a ward whose art another mod swapped is dressed again, else the 360 unlock is re-read
 	bool                         QueueArtCheck(const char* a_why);                // CheckArt on the main thread, one queued at a time (a menu closing, her draw or cast); false when nothing could be queued
+	void                         NoteHerAction() noexcept;                        // any thread: her own draw or cast - a swapped ward may be answered again (WardMath.h SwapSendNow)
+	void                         NoteHandLetGo(std::int32_t a_hand) noexcept;     // any thread: her hand (0 left, 1 right) let its spell go - what it was owed is dropped
+	bool                         HandsOwed() noexcept;                            // any thread: a hand waits for its re-equip (a cast that held it)
 	std::optional<Color>         RowColor(std::size_t a_row);                     // what the row wears now; nothing = Vanilla
 	std::optional<Color>         SlotColor(std::size_t a_slot);                   // a row's (RowColor) or a look's own color; nothing = no art of ours
 	LookPick                     LookOf(std::size_t a_look);

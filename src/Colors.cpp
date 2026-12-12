@@ -9,12 +9,14 @@
 //      object behind a palette is that row's alone: its pixels are rebuilt from the neutral source in the ward's color (the
 //      same curve the 2.x build baked - wardgen.pal_retint) and swapped in on the graphics card. Every live ward of the row
 //      changes at once.
-//   2. the GLOW of its other blocks (their emissive), on each COPY of a ward's model: a copy as the game makes it (CloneHook
-//      below) and every copy on screen when the look changes. A block whose emissive is a
+//   2. the GLOW of its other blocks (their emissive), on each COPY of a ward's model: its materials as the game makes it (CloneHook
+//      below) and every copy on screen when the look changes; its colour and glow KEYS are the cached model's, shared by every copy
+//      (the copies' interpolators share the model's key data), so they are painted on the main thread only, at each look change and
+//      for a model the game loaded again (PaintKeys, WatchReload). A block whose emissive is a
 //      color takes the ward's hue at its own brightness (wardgen.retint); a palette block's emissive is a coordinate into its
 //      palette and keeps its number. The ENB light sprite takes the ward's color at full saturation. The cached MODEL the game
-//      copies from (BSModelDB) is painted once, at the first apply before anything copies it, and never again: a loader
-//      thread copying it while its materials were replaced could read one being freed.
+//      copies from (BSModelDB) has its MATERIALS painted once, at the first apply before anything copies it, and never again: a
+//      loader thread copying it while its materials were replaced could read one being freed (its keys are float writes in place).
 //   3. its OPACITY: every block's alpha, by the menu's slider (the lights dim with it, Lighting.cpp / DomeLights.cpp); a
 //      palette block that reads no alpha from its emissive is dimmed through its glow strength instead (Block::alphaDead).
 //   4. its BRIGHTNESS: every block's glow strength (emissive multiple), by Ward brightness (the ward in the hands: Hand
@@ -99,11 +101,18 @@ namespace Plugin
 				std::uint16_t      seq = 0;  // NiTArray's own index type
 				std::uint32_t      item = 0;
 				std::vector<float> grey;
+				// a glow track's Bezier keys: each key's two slopes as the neutral model has them (empty for other key types)
+				std::vector<std::array<float, 2>> slopes{};
 			};
 			std::vector<Track> tracks{};
 			float              full = 0.0f;  // the brightest key of its tracks
 			// vapour layer 1's colour tracks: the loaded coordinate, or the gold copy's hue while it wears that (TintTracks)
 			std::vector<Track> vapourTracks{};
+			// its glow strength tracks (Emissive Multiple): each key as the neutral model has it
+			std::vector<Track> glowTracks{};
+			// a palette block's colour tracks, pinned to its row coordinate (their grey list holds one entry per key: the count read):
+			// pinned again on a model the game loaded again (PinTracks)
+			std::vector<Track> pinnedTracks{};
 		};
 
 		struct Master
@@ -113,9 +122,19 @@ namespace Plugin
 			std::vector<Block>        blocks;
 			std::size_t               controllersOff = 0;
 			std::size_t               tracks = 0;
-			std::size_t               pinned = 0;    // a palette block's colour tracks written as its own coordinate
-			std::size_t               untinted = 0;  // a named colour track whose keys could not be read: left as the mesh has it
-			bool                      hand = false;  // the casting art (wardinhandfx): the casting glow slider, never opacity or ward brightness
+			std::size_t               pinned = 0;      // a palette block's colour tracks written as its own coordinate
+			std::size_t               untinted = 0;    // a named colour track whose keys could not be read: left as the mesh has it
+			std::size_t               glow = 0;        // glow strength tracks written per look (the raise's flare among them)
+			std::size_t               glowUnread = 0;  // a glow strength track whose keys could not be read: left as the mesh has it
+			bool                      hand = false;    // the casting art (wardinhandfx): the casting glow slider, never opacity or ward brightness
+			// the key array its copies share (its first track's), recorded on the main thread at each key paint (gLock): a copy's
+			// interpolators share the cached model's key data, so a new copy whose keys are elsewhere comes from a model the game
+			// loaded again (WatchReload)
+			const void* keysAt = nullptr;
+			// a copy of the model the game loaded again: its tracks share that model's keys, so they are painted through it, beside
+			// the first model's (whose older copies may still show); held until the next reload
+			RE::NiPointer<RE::NiAVObject> keyHolder{};
+			std::vector<const void*>      queuedKeys{};  // the key arrays of reloaded models whose main-thread paint waits (gLock)
 		};
 
 		// the settings one look of a row was made from
@@ -136,6 +155,9 @@ namespace Plugin
 			bool                     loaded = false;
 			Setting                  applied{};  // the look the last apply (not a color drag) settled on
 			Setting                  live{};     // the look its copies wear: the applied one, or a color drag's
+			// a reloaded model's paint could not be queued (WatchReload): the next apply paints its live copies' keys even with the look
+			// unchanged (gLock)
+			bool keysOwed = false;
 		};
 
 		struct Grave
@@ -387,6 +409,40 @@ namespace Plugin
 			return *reinterpret_cast<RE::NiPoint3*>(at);
 		}
 
+		RE::NiKeyBasedInterpolator* FloatKeys(RE::NiInterpolator* a_interp)
+		{
+			auto* k = netimmerse_cast<RE::NiKeyBasedInterpolator*>(a_interp);
+			if (!k || k->GetKeyChannelCount() != 1 || k->GetKeyContent(0) != RE::NiKeyBasedInterpolator::KeyContent::kFloat || !k->GetKeyArray(0) ||
+				k->GetKeyStride(0) < 2 * sizeof(float)) {
+				return nullptr;
+			}
+			return k;
+		}
+
+		float& FloatValue(RE::NiKeyBasedInterpolator* a_keys, std::uint32_t a_index)
+		{
+			auto* at = static_cast<std::byte*>(a_keys->GetKeyArray(0)) + static_cast<std::size_t>(a_index) * a_keys->GetKeyStride(0) + sizeof(float);
+			return *reinterpret_cast<float*>(at);
+		}
+
+		// a Bezier float key's two slopes, after its time and its value
+		float* SlopesOf(RE::NiKeyBasedInterpolator* a_keys, std::uint32_t a_index)
+		{
+			auto* at = static_cast<std::byte*>(a_keys->GetKeyArray(0)) + static_cast<std::size_t>(a_index) * a_keys->GetKeyStride(0) + 2 * sizeof(float);
+			return reinterpret_cast<float*>(at);
+		}
+
+		// a glow strength track: the sequence's own tag names the effect shader's float controller and its variable, 0 = Emissive Multiple
+		// (the controller id string is the variable's number)
+		bool GlowTrack(const RE::NiControllerSequence* a_seq, std::uint32_t a_item)
+		{
+			if (a_item >= a_seq->idTagArray.size()) {
+				return false;
+			}
+			const auto& tag = a_seq->idTagArray[a_item];
+			return tag.ctlrType == "BSEffectShaderPropertyFloatController" && tag.ctlrID == "0";
+		}
+
 		void FindTracks(Master& a_m)
 		{
 			auto* mgr = ManagerOf(a_m.root.get());
@@ -397,6 +453,32 @@ namespace Plugin
 				auto* seq = mgr->sequenceArray[s].get();
 				for (std::uint32_t i = 0; seq && i < seq->arraySize; ++i) {
 					const auto& item = seq->interpArray[i];
+					if (item.interpCtlr && GlowTrack(seq, i)) {
+						const auto glowBlk = std::ranges::find_if(a_m.blocks, [&](const Block& a_b) { return a_b.prop.get() == item.interpCtlr->target; });
+						auto*      glowKeys = FloatKeys(item.interpolator.get());
+						// a TCB key's slopes are worked out when the mesh loads, so new values would keep the old curve's shape: such a track
+						// (none in our meshes) is left as loaded and counted with the unread ones
+						if (glowKeys && glowKeys->GetKeyType(0) == RE::NiKeyBasedInterpolator::KeyType::kTCB) {
+							glowKeys = nullptr;
+						}
+						if (glowBlk != a_m.blocks.end() && glowKeys) {
+							Block::Track t{ s, i, {}, {} };
+							const bool   bez = glowKeys->GetKeyType(0) == RE::NiKeyBasedInterpolator::KeyType::kBez &&
+							                   glowKeys->GetKeyStride(0) >= 4 * sizeof(float);
+							for (std::uint32_t n = 0; n < glowKeys->GetKeyCount(0); ++n) {
+								t.grey.push_back(FloatValue(glowKeys, n));
+								if (bez) {
+									const auto* slope = SlopesOf(glowKeys, n);
+									t.slopes.push_back({ slope[0], slope[1] });
+								}
+							}
+							glowBlk->glowTracks.push_back(std::move(t));
+							++a_m.glow;
+						} else if (glowBlk != a_m.blocks.end()) {
+							++a_m.glowUnread;
+						}
+						continue;
+					}
 					if (!item.interpCtlr || !IsColour(item.interpCtlr.get())) {
 						continue;
 					}
@@ -411,9 +493,9 @@ namespace Plugin
 					}
 					if (blk->palette) {
 						// every key the block's own row coordinate: the controller stays and writes what the block was loaded with
-						for (std::uint32_t n = 0; n < keys->GetKeyCount(0); ++n) {
-							KeyValue(keys, n) = { blk->base.red, blk->base.green, blk->base.blue };
-						}
+						const RE::NiPoint3 base{ blk->base.red, blk->base.green, blk->base.blue };
+						(void)PinKeys(keys->GetKeyCount(0), keys->GetKeyCount(0), [&](std::uint32_t a_n) -> RE::NiPoint3& { return KeyValue(keys, a_n); }, base);
+						blk->pinnedTracks.push_back({ s, i, std::vector<float>(keys->GetKeyCount(0), 0.0f) });
 						if (blk->vapourOne) {
 							blk->vapourTracks.push_back({ s, i, std::vector<float>(keys->GetKeyCount(0), 1.0f) });
 						}
@@ -597,6 +679,38 @@ namespace Plugin
 			return PlainHue(a_hand, a_look);
 		}
 
+		// a block's glow strength in a look: the casting glow on the hand, ward brightness on a dome; a palette block with no alpha of its
+		// own (additive) is dimmed through it too. Its material takes it, and its glow strength keys rest at it (TintTracks)
+		float LookGlow(const Block& a_blk, bool a_hand, const Look& a_look)
+		{
+			const bool  plainVapour = a_blk.vapourOne && a_look.goldVapour;
+			const float glow = a_hand ? a_look.castingGlow : a_look.wardGlow;
+			const float alpha = a_hand ? 1.0f : a_look.wardAlpha;
+			return glow * (a_blk.alphaDead && a_blk.additive && !plainVapour ? alpha : 1.0f);
+		}
+
+		float RestGlow(const Block& a_blk, bool a_hand, const Look& a_look)
+		{
+			return a_blk.scale * LookGlow(a_blk, a_hand, a_look);
+		}
+
+		// a curved key's slopes follow its value: scaled with the look's factor where no stretch beside it can reach the cap, and flat at a
+		// key at or over the cap or where the slopes could bulge to it (every glow track of our ward meshes has
+		// Bezier keys, 224 slopes not zero; WardMath.h SlopeKept). A Bezier float key is its time, its value and its two slopes
+		void WriteSlopes(RE::NiKeyBasedInterpolator* a_keys, const Block::Track& a_t, float a_cap, float a_factor)
+		{
+			if (a_t.slopes.size() != a_t.grey.size() || a_keys->GetKeyType(0) != RE::NiKeyBasedInterpolator::KeyType::kBez ||
+				a_keys->GetKeyStride(0) < 4 * sizeof(float)) {
+				return;
+			}
+			for (std::uint32_t n = 0; n < a_t.grey.size(); ++n) {
+				const float k = SlopeKept(a_t.grey, a_t.slopes, n, a_cap) ? a_factor : 0.0f;
+				auto* const slope = SlopesOf(a_keys, n);
+				slope[0] = a_t.slopes[n][0] * k;
+				slope[1] = a_t.slopes[n][1] * k;
+			}
+		}
+
 		// a block's material in a look, built aside from the block's own (read only, never changed here); a_plainVapour says
 		// whether vapour layer 1 wears the baked gold copy, so the caller sets that block's palette bits. nullptr: none made
 		RE::BSEffectShaderMaterial* Fresh(const Block& a_blk, bool a_hand, const Look& a_look, bool& a_plainVapour)
@@ -607,8 +721,7 @@ namespace Plugin
 				return nullptr;
 			}
 			fresh->CopyMembers(mat);
-			// the ward in the hands answers to the casting glow slider alone; opacity and ward brightness are the wards' own
-			const float glow = a_hand ? a_look.castingGlow : a_look.wardGlow;
+			// the ward in the hands answers to the casting glow slider alone (RestGlow); opacity is the wards' own
 			const float alpha = a_hand ? 1.0f : a_look.wardAlpha;
 			a_plainVapour = a_blk.vapourOne && a_look.goldVapour;
 			if (a_blk.vapourOne) {
@@ -630,7 +743,7 @@ namespace Plugin
 				put(*hue * (a_blk.sprite ? 1.0f : a_blk.bright));
 			}
 			fresh->baseColor.alpha = a_plainVapour ? alpha : a_blk.base.alpha * (a_blk.sprite ? 1.0f : alpha);
-			fresh->baseColorScale = a_blk.scale * glow * (a_blk.alphaDead && a_blk.additive && !a_plainVapour ? alpha : 1.0f);
+			fresh->baseColorScale = RestGlow(a_blk, a_hand, a_look);
 			fresh->falloffStartOpacity = a_blk.loadStart;
 			fresh->falloffStopOpacity = a_blk.loadStop;
 			if (a_blk.fill) {
@@ -641,6 +754,40 @@ namespace Plugin
 				fresh->falloffStopOpacity *= alpha;
 			}
 			return fresh;
+		}
+
+		// the key array of a model's (or a copy's) first track: a pointer read off the root's own interpolator, never a key. The pinned
+		// palette tracks are looked at only after every block's other tracks, so a model whose only colour tracks are pinned is still
+		// recognised and every other model keeps the array it records first
+		const void* KeysAt(RE::NiAVObject* a_root, const Master& a_m)
+		{
+			auto*      mgr = ManagerOf(a_root);
+			const auto first = [&](const std::vector<Block::Track>& a_list) -> const void* {
+				for (const auto& t : a_list) {
+					auto* seq = mgr && t.seq < mgr->sequenceArray.capacity() ? mgr->sequenceArray[t.seq].get() : nullptr;
+					if (!seq || t.item >= seq->arraySize) {
+						continue;
+					}
+					auto* keys = netimmerse_cast<RE::NiKeyBasedInterpolator*>(seq->interpArray[t.item].interpolator.get());
+					if (keys && keys->GetKeyChannelCount() == 1 && keys->GetKeyArray(0)) {
+						return keys->GetKeyArray(0);
+					}
+				}
+				return nullptr;
+			};
+			for (const auto& blk : a_m.blocks) {
+				for (const auto* list : { &blk.glowTracks, &blk.tracks, &blk.vapourTracks }) {
+					if (const void* at = first(*list)) {
+						return at;
+					}
+				}
+			}
+			for (const auto& blk : a_m.blocks) {
+				if (const void* at = first(blk.pinnedTracks)) {
+					return at;
+				}
+			}
+			return nullptr;
 		}
 
 		// a model's or a live clone's colour keys in a look (a_props: its blocks in the model's order)
@@ -664,6 +811,24 @@ namespace Plugin
 					for (std::uint32_t n = 0; keys && keys->GetKeyCount(0) == t.grey.size() && n < t.grey.size(); ++n) {
 						KeyValue(keys, n) = vapour;
 					}
+				}
+				// the glow strength keys: the controller writes them over the material's glow every frame, so each takes the look's factor
+				// and never rises above the block's own strength (the raise's x3 flare pushed the ward's color into white)
+				const float factor = LookGlow(blk, a_m.hand, a_look);
+				for (const auto& t : blk.glowTracks) {
+					auto* seq = t.seq < mgr->sequenceArray.capacity() ? mgr->sequenceArray[t.seq].get() : nullptr;
+					if (!seq || t.item >= seq->arraySize) {
+						continue;
+					}
+					const auto& item = seq->interpArray[t.item];
+					auto*       keys = item.interpCtlr && item.interpCtlr->target == a_props[b] ? FloatKeys(item.interpolator.get()) : nullptr;
+					if (!keys || keys->GetKeyCount(0) != t.grey.size()) {
+						continue;
+					}
+					for (std::uint32_t n = 0; n < t.grey.size(); ++n) {
+						FloatValue(keys, n) = GlowKey(t.grey[n], blk.scale, factor);
+					}
+					WriteSlopes(keys, t, blk.scale, factor);
 				}
 				const auto hue = blk.tracks.empty() ? std::nullopt : UnitHue(blk, a_m.hand, a_look);
 				if (!hue) {
@@ -695,6 +860,75 @@ namespace Plugin
 				out.push_back(blk.prop.get());
 			}
 			return out;
+		}
+
+		// a copy's blocks in the model's order (a copy walks its geometry as the model does)
+		std::vector<RE::BSEffectShaderProperty*> CopyProps(RE::NiAVObject* a_root)
+		{
+			std::vector<RE::BSEffectShaderProperty*> out;
+			EachEffectBlock(a_root, [&](RE::BSGeometry*, RE::BSEffectShaderProperty* a_prop, RE::BSEffectShaderMaterial*) { out.push_back(a_prop); });
+			return out;
+		}
+
+		// main thread, gLock held: a model's colour and glow keys in a look, and through them every copy of it (copies share the model's key
+		// data), then the keys painted recorded. A reloaded model's keys go through the copy held for it, beside the first model's
+		void PaintKeys(Master& a_m, const Look& a_look)
+		{
+			TintTracks(a_m.root.get(), a_m, PropsOf(a_m), a_look);
+			a_m.keysAt = KeysAt(a_m.root.get(), a_m);
+			if (a_m.keyHolder) {
+				if (const auto props = CopyProps(a_m.keyHolder.get()); props.size() == a_m.blocks.size()) {
+					TintTracks(a_m.keyHolder.get(), a_m, props, a_look);
+					a_m.keysAt = KeysAt(a_m.keyHolder.get(), a_m);
+				}
+			}
+		}
+
+		// main thread, gLock held: a palette block's colour keys on a model the game loaded again (reached through a copy that shares them),
+		// pinned to the block's row coordinate as FindTracks pinned the first model's - else they fade along the palette again
+		void PinTracks(RE::NiAVObject* a_root, const Master& a_m, const std::vector<RE::BSEffectShaderProperty*>& a_props)
+		{
+			auto* mgr = ManagerOf(a_root);
+			if (!mgr || a_props.size() != a_m.blocks.size()) {
+				return;
+			}
+			for (std::size_t b = 0; b < a_m.blocks.size(); ++b) {
+				const auto&        blk = a_m.blocks[b];
+				const RE::NiPoint3 base{ blk.base.red, blk.base.green, blk.base.blue };
+				for (const auto& t : blk.pinnedTracks) {
+					auto* seq = t.seq < mgr->sequenceArray.capacity() ? mgr->sequenceArray[t.seq].get() : nullptr;
+					if (!seq || t.item >= seq->arraySize) {
+						continue;
+					}
+					const auto& item = seq->interpArray[t.item];
+					auto*       keys = item.interpCtlr && item.interpCtlr->target == a_props[b] ? ColourKeys(item.interpolator.get()) : nullptr;
+					if (keys) {
+						(void)PinKeys(keys->GetKeyCount(0), t.grey.size(), [&](std::uint32_t a_n) -> RE::NiPoint3& { return KeyValue(keys, a_n); }, base);
+					}
+				}
+			}
+		}
+
+		// main thread, gLock held: a key array neither the model nor its held copy reaches - copies of a model the game loaded again more than
+		// once, or while the row wore no color of ours - is painted once through a live copy that shares it (gCopies), so every copy on
+		// screen takes the look, keys included
+		void PaintLiveKeys(std::size_t a_slot, const Row& a_row, const Look& a_look)
+		{
+			for (const auto& master : a_row.masters) {
+				std::vector<const void*> painted{ KeysAt(master.root.get(), master), master.keysAt };
+				for (const auto& c : gCopies) {
+					if (!c.art || c.art->slot != a_slot || c.art->model != master.model) {
+						continue;
+					}
+					const void* at = KeysAt(c.root, master);
+					const auto  props = at && std::ranges::find(painted, at) == painted.end() ? CopyProps(c.root) : std::vector<RE::BSEffectShaderProperty*>{};
+					if (props.size() == master.blocks.size() && !props.empty()) {
+						PinTracks(c.root, master, props);
+						TintTracks(c.root, master, props, a_look);
+						painted.push_back(at);
+					}
+				}
+			}
 		}
 
 		// vapour layer 1's palette bits: off while it wears the baked gold copy, as loaded otherwise
@@ -738,14 +972,15 @@ namespace Plugin
 					PutMaterial(blk.prop.get(), fresh);
 					++gEdits;
 				}
-				TintTracks(master.root.get(), master, PropsOf(master), look);
+				PaintKeys(master, look);
 			}
 		}
 
 		// one copy of a cached model in a look, block for block (a copy walks its geometry in the model's order); false when it
-		// is not the shape the model was read from. Its blocks get materials of their own; its colour keys may be shared with
-		// the model (Gamebryo's copy, not shown), so they are float writes into the model's key data - never a release; every
-		// copy of a row wears the same look, so they agree either way
+		// is not the shape the model was read from. Its blocks get materials of their own. Its colour and glow keys are the model's
+		// (NiColorInterpolator / NiFloatInterpolator CreateClone share the source's key data: the Signatures rows 72723 and the
+		// float one, `ghidra evidence\float interp clone 1211.py`), so they are never written here: the main thread paints the model's
+		// keys at each look change (PaintKeys), and a copy of a model the game loaded again has them painted there (WatchReload)
 		bool PaintCopy(RE::NiAVObject* a_root, const Master& a_m, const Look& a_look)
 		{
 			std::vector<RE::BSEffectShaderProperty*> props;
@@ -765,7 +1000,6 @@ namespace Plugin
 				}
 				PutMaterial(props[i], fresh);
 			}
-			TintTracks(a_root, a_m, props, a_look);
 			return true;
 		}
 
@@ -823,6 +1057,55 @@ namespace Plugin
 			});
 		}
 
+		std::size_t gReloads = 0;  // cached models the game loaded again since the data load, painted on the main thread (devbench)
+
+		// main thread: a model the game loaded again has its keys painted through the copy that showed it, and every copy of it with them
+		// (they share the keys). Held until here, so the keys stay; a second copy queued nothing
+		void PaintReloaded(std::size_t a_slot, const std::string& a_model, const RE::NiPointer<RE::NiAVObject>& a_copy)
+		{
+			std::scoped_lock l{ gLock };
+			auto&            row = gRows[a_slot];
+			const auto       it = std::ranges::find(row.masters, a_model, &Master::model);
+			if (it == row.masters.end()) {
+				return;
+			}
+			const void* seen = KeysAt(a_copy.get(), *it);
+			std::erase(it->queuedKeys, seen);
+			if (WatchKeys(it->keysAt, seen, false) != KeyWatch::kQueue || row.live.c == 0xFFFFFFFF) {
+				return;
+			}
+			it->keyHolder = a_copy;
+			PinTracks(a_copy.get(), *it, CopyProps(a_copy.get()));
+			PaintKeys(*it, LookOf(row.live));
+			++gReloads;
+			SKSE::log::info("colors: the game loaded {} again; its keys painted on the main thread", a_model);
+		}
+
+		// a new copy (gLock held, on the copying thread): its keys are only compared by their array's address, never read; a copy of a
+		// model the game loaded again queues one main-thread paint for each key array not queued yet (a model loaded again twice before
+		// the first paint runs gets its own). Until it runs (the next task pass, one frame at most) that copy shows the reloaded model's
+		// keys as loaded: the mesh's own glow and its neutral colour keys
+		void WatchReload(const ArtOf& a_art, RE::NiAVObject* a_copy)
+		{
+			auto&      row = gRows[a_art.slot];
+			const auto it = std::ranges::find(row.masters, a_art.model, &Master::model);
+			if (it == row.masters.end() || row.live.c == 0xFFFFFFFF) {
+				return;
+			}
+			const void* seen = KeysAt(a_copy, *it);
+			if (WatchKeys(it->keysAt, seen, std::ranges::find(it->queuedKeys, seen) != it->queuedKeys.end()) != KeyWatch::kQueue) {
+				return;
+			}
+			// the task is built first: a failure to build it never leaves the array marked queued with nothing queued
+			const RE::NiPointer<RE::NiAVObject> held(a_copy);
+			auto                                task = [held, slot = a_art.slot, model = a_art.model]() { PaintReloaded(slot, model, held); };
+			it->queuedKeys.push_back(seen);
+			if (!Later("reloaded ward model", std::move(task))) {
+				it->queuedKeys.pop_back();
+				row.keysOwed = true;
+			}
+		}
+
 		// Every art object's model is copied through this call, an art effect's and a ward in the hand alike (the game's BGSArtObjectCloneTask): the
 		// copy of an art of ours is painted once here, before the game shows it. On whichever thread the game makes it; only this thread holds it yet
 		struct CloneHook
@@ -838,7 +1121,10 @@ namespace Plugin
 						bool stale = false;
 						{
 							std::scoped_lock l{ gLock };
+							// painted and noted first: NoteCopy takes the copy's reference (the game takes its own only after this call), so
+							// the reload watch's hold of it can never be its last
 							gNewCopies += PaintStale(copy, art->second) ? 1 : 0;
+							WatchReload(art->second, copy);
 							stale = gPaletteRetryTest.load(std::memory_order_relaxed) && StalePalette(gRows[art->second.slot]);
 						}
 						// one apply waits at a time; only a newly sent one is counted (CodeRabbit on #42)
@@ -928,8 +1214,20 @@ namespace Plugin
 				PaintPalettes(row, LookOf(want));
 			}
 			if (row.live != want) {
+				// the models' keys, and with them every copy's (shared): on the main thread only, never from a copy
+				if (!first) {
+					for (auto& master : row.masters) {
+						PaintKeys(master, LookOf(want));
+					}
+					PaintLiveKeys(i, row, LookOf(want));
+					row.keysOwed = false;
+				}
 				row.live = want;
 				changed = true;
+			} else if (row.keysOwed && !first) {
+				// a reload whose paint was not queued: its copies' keys take the look they should already wear
+				PaintLiveKeys(i, row, LookOf(row.live));
+				row.keysOwed = false;
 			}
 			if (!a_quiet) {
 				row.applied = want;
@@ -972,13 +1270,15 @@ namespace Plugin
 		auto             rows = nlohmann::json::object();
 		for (std::size_t i = 0; i < kSlots; ++i) {
 			const auto& r = gRows[i];
-			std::size_t blocks = 0, off = 0, fills = 0, tracks = 0, pinned = 0, untinted = 0;
+			std::size_t blocks = 0, off = 0, fills = 0, tracks = 0, pinned = 0, untinted = 0, glow = 0, glowUnread = 0;
 			for (const auto& m : r.masters) {
 				blocks += m.blocks.size();
 				off += m.controllersOff;
 				tracks += m.tracks;
 				pinned += m.pinned;
 				untinted += m.untinted;
+				glow += m.glow;
+				glowUnread += m.glowUnread;
 				fills += static_cast<std::size_t>(std::ranges::count_if(m.blocks, [](const Block& a_b) { return a_b.fill; }));
 			}
 			auto pals = nlohmann::json::array();
@@ -987,7 +1287,7 @@ namespace Plugin
 					{ "applied", p.applied == 0xFFFFFFFF ? std::string() : HexColor(p.applied) } });
 			}
 			rows[std::string(SlotToken(i))] = { { "models", r.models.size() }, { "masters", r.masters.size() }, { "blocks", blocks }, { "fills", fills },
-				{ "colourControllersOff", off }, { "colourTracks", tracks }, { "paletteTracksPinned", pinned }, { "colourTracksUntinted", untinted }, { "applied", r.applied.c == 0xFFFFFFFF ? std::string() : HexColor(r.applied.c) },
+				{ "colourControllersOff", off }, { "colourTracks", tracks }, { "paletteTracksPinned", pinned }, { "colourTracksUntinted", untinted }, { "glowTracks", glow }, { "glowTracksUnread", glowUnread }, { "applied", r.applied.c == 0xFFFFFFFF ? std::string() : HexColor(r.applied.c) },
 				{ "palettes", std::move(pals) } };
 		}
 		std::size_t shared = 0;
@@ -996,7 +1296,7 @@ namespace Plugin
 		}
 		return { { "paletteRetryTest", gPaletteRetryTest.load() }, { "paletteRetriesQueued", gPaletteRetriesQueued.load() }, { "sharedColourTracks", shared },
 			{ "copiesNotedSinceLoad", gCopiesNoted }, { "sharedColourTracksSinceLoad", gSharedSeen },
-			{ "sharedColourTracksMostOnACopy", gSharedMost }, { "swaps", gSwaps }, { "swapFails", gSwapFails }, { "glowEdits", gEdits }, { "liveDomes", gLiveDomes }, { "newCopies", gNewCopies },
+			{ "sharedColourTracksMostOnACopy", gSharedMost }, { "swaps", gSwaps }, { "swapFails", gSwapFails }, { "glowEdits", gEdits }, { "modelsReloaded", gReloads }, { "liveDomes", gLiveDomes }, { "newCopies", gNewCopies },
 			{ "copies", gCopies.size() }, { "missingModels", gMissing }, { "domeKept", DomeKept() },
 			{ "goldVapour", { { "blocks", gGoldVapourBlocks }, { "texture", gGoldVapour != nullptr } } }, { "lastProblem", gLastProblem }, { "rows", std::move(rows) } };
 	}

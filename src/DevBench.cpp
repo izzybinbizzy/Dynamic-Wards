@@ -373,7 +373,10 @@ namespace Plugin
 
 	void WardsApplied(const char* a_why, std::size_t a_found, std::size_t a_dressed)
 	{
-		DevBenchGlue::Emit("dynamicwards.applied", json{ { "why", a_why ? a_why : "" }, { "found", a_found }, { "dressed", a_dressed } });
+		// the event's text is built here, before Emit's own guard
+		Guarded("devbench event", [&]() {
+			DevBenchGlue::Emit("dynamicwards.applied", json{ { "why", a_why ? a_why : "" }, { "found", a_found }, { "dressed", a_dressed } });
+		});
 	}
 
 	void OfferToDevBench()

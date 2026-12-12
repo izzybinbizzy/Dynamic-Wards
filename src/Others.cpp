@@ -270,7 +270,22 @@ namespace Plugin
 					// a spell selected with her hands out sends no SKSE draw: art a script swapped since her last look is dressed now
 					if constexpr (Slot == 0x11) {
 						if (a_self->actor->IsPlayerRef()) {
+							// her selection copies the hand's art again, as a draw does: her action (our own re-equip's is not counted)
+							NoteHerAction();
 							Guarded("her caster", []() { (void)QueueArtCheck("as her spell was selected"); });
+						}
+					}
+					// her hand let its spell go (another spell, a weapon, an empty hand): a refresh it was owed is owed no more - the next equip
+					// copies the art afresh. Not the select slot: on VR it also runs inside a draw, which keeps the copy it had
+					if constexpr (Slot == 0x12) {
+						if (a_self->actor->IsPlayerRef()) {
+							NoteHandLetGo(static_cast<std::int32_t>(a_self->castingSource));
+						}
+					}
+					// her cast is over: a hand a swap's answer left out while it cast is re-equipped now (one armed word when none waits)
+					if constexpr (Slot == 0x7) {
+						if (HandsOwed() && a_self->actor->IsPlayerRef()) {
+							Guarded("her cast ended", []() { (void)QueueArtCheck("as her cast ended"); });
 						}
 					}
 				}
@@ -292,6 +307,7 @@ namespace Plugin
 			{
 				func(a_self, a_draw);
 				if (a_draw) {
+					NoteHerAction();
 					Guarded("her draw", []() { (void)QueueArtCheck("as her hands came out"); });
 				}
 			}

@@ -328,7 +328,7 @@ namespace AdvancedSettings
 	// both files when the game starts: the shipped file, written whole (its values kept) when it is missing or lacks a value - never when it
 	// is whole, so a file a player edited stays as it is; then the player's Custom file over it, never written. a_wrote says whether the
 	// shipped file was written; a write that fails is a warning, and the values read still hold
-	[[nodiscard]] inline Result Load(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs, bool& a_wrote)
+	[[nodiscard]] inline Result LoadFiles(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs, bool& a_wrote)
 	{
 		a_wrote = false;
 		const auto main = MainPath(a_folder, a_title);
@@ -392,5 +392,59 @@ namespace AdvancedSettings
 		r.complete = whole;
 		r.failed = failed || r.failed;
 		return r;
+	}
+
+	// what Load returns when LoadFiles threw (its own function, so the off-game checks run it): every value at its default, failed, the
+	// cause in the warnings (a_cause: the exception's own words, when it had any), and named for the menu each file that is there and was
+	// not just written by this read (the player's file is in no download), else the Advanced Settings by the mod's title, as the hosts
+	// name them when no name could be kept. Only Defaults can throw out
+	[[nodiscard]] inline Result Failed(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs, bool a_wrote = false,
+		std::string_view a_cause = {})
+	{
+		Result r{ Defaults(a_knobs), {}, 0, false };
+		r.failed = true;
+		// each part on its own, so one that cannot be made (no memory) never takes the others with it; r.failed reaches the menu regardless
+		try {
+			r.warnings.push_back(std::string("the settings files could not be read (") + (a_cause.empty() ? "a file system or memory failure" : std::string(a_cause)) +
+								 "); every value keeps its default this session");
+		} catch (...) {
+			r.warnings = {};
+		}
+		try {
+			std::error_code ec;
+			const auto      main = MainPath(a_folder, a_title);
+			const auto      custom = CustomPath(a_folder, a_title);
+			if (!a_wrote && std::filesystem::exists(main, ec)) {
+				r.unread.push_back(main.filename().string());
+			}
+			if (std::filesystem::exists(custom, ec)) {
+				r.unread.push_back(custom.filename().string());
+			}
+		} catch (...) {
+			r.unread = {};
+		}
+		try {
+			if (r.unread.empty()) {
+				r.unread.push_back(std::string(a_title) + " - Advanced Settings");
+			}
+		} catch (...) {
+			r.unread = {};
+		}
+		return r;
+	}
+
+	// what the hosts call from their game messages: anything that throws on the way (a stream, the file system, no memory) leaves every
+	// value at its default for this session and says so - in the log and, through each file there named as unread, in the menu - and
+	// writes nothing more (a_wrote still says whether the shipped file was written before the failure); only a failure to make even the
+	// defaults reaches the host's own guard
+	[[nodiscard]] inline Result Load(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs, bool& a_wrote)
+	{
+		try {
+			return LoadFiles(a_folder, a_title, a_knobs, a_wrote);
+		} catch (const std::exception& e) {
+			return Failed(a_folder, a_title, a_knobs, a_wrote, e.what());
+		} catch (...) {
+			return Failed(a_folder, a_title, a_knobs, a_wrote);
+		}
 	}
 }

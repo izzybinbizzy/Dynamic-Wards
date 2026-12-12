@@ -98,6 +98,7 @@ namespace
 			if ((hands || type == T::kSpellCast || type == T::kSpellFire) && a_event->actor) {
 				NoteHands(a_event->actor->GetFormID());
 				if ((type == T::kBeginDraw || type == T::kSpellCast) && a_event->actor->IsPlayerRef()) {
+					NoteHerAction();
 					Guarded("her action", []() { (void)QueueArtCheck("as she drew or cast"); });
 				}
 			}

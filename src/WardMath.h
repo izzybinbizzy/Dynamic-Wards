@@ -18,11 +18,13 @@
 #include <cstdint>
 #include <cstring>
 #include <format>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_map>
 #include <vector>
 
 #include "AdvancedSettings.h"
@@ -517,6 +519,15 @@ namespace Plugin
 		return a_full > 0.0f ? a_level * a_grey / a_full : 0.0f;
 	}
 
+	// a block's glow strength key (its Emissive Multiple track) in a look: the key as the mesh has it, times the look's factor (the
+	// brightness slider, and on a dome the opacity of a block with no alpha of its own), never above the block's own glow strength
+	// a_cap. The hand's ward panel rests at 1 on strength 1, and its start's flare (x3) pushed the ward's color past full into white;
+	// the hit flash's pulse (1.5 on a block of strength 2) keeps its rise
+	[[nodiscard]] constexpr float GlowKey(float a_key, float a_cap, float a_factor) noexcept
+	{
+		return a_key > 0.0f ? a_factor * (std::min)(a_key, a_cap) : 0.0f;
+	}
+
 	// the menu's Dome color boost (0-100 %) as the share of saturation the domes are corrected for (TrueOnScreen): 0 % = none,
 	// 100 % = a screen that keeps half of a color's saturation (a room graded like the Bards College cellar keeps about 65 %)
 	[[nodiscard]] constexpr float KeptForBoost(int a_boost) noexcept
@@ -626,10 +637,86 @@ namespace Plugin
 		return (art(first) >= 0 && art(first) == task(second)) || (task(first) >= 0 && task(first) == art(second));
 	}
 
+	// the wards a re-dress after another mod's swap may re-equip now: each changed one never answered, or last answered (a_sent: a
+	// ward and the count of her own actions then) before her latest draw or cast (a_action). A swap seen with no action of hers since
+	// its last answer - at a menu closing, or at the check our own re-equip queues - is the other mod answering that re-equip (a script
+	// that swaps at every equip), so the two never loop and such a mod costs at most one re-equip per draw or cast of hers. A mod that
+	// swaps on her draw or cast is answered at each; one that swaps on combat waits for her next draw or cast when it swapped again
+	// since. Nothing is marked here: only a hand really re-equipped marks its wards, so a ward held mid-cast is never counted answered
+	template <class Sent, class Set>
+	[[nodiscard]] Set SwapSendNow(const Sent& a_sent, const Set& a_changed, std::uint32_t a_action)
+	{
+		Set out;
+		for (const auto& e : a_changed) {
+			const auto it = a_sent.find(e);
+			if (it == a_sent.end() || it->second != a_action) {
+				out.insert(e);
+			}
+		}
+		return out;
+	}
+
+	// a glow key keeps its own slopes (scaled with its value) only where neither curve stretch beside it can reach the cap (GlowKey):
+	// a key at or over the cap, or a stretch whose keys and slopes could bulge to it, is flat. The bound: a Hermite stretch rises at
+	// most 4/27 of its two slopes above its higher key (each key's two slopes counted, whichever is its in or out), so an uncapped
+	// stretch keeps its slopes and none passes the cap (in our shipped meshes every slope sits on the start's 1.519 key, over the cap,
+	// so their curves play flat there; a mesh with slopes under the cap keeps them). a_slopes may be empty (no Bezier keys): flat
+	[[nodiscard]] inline bool SlopeKept(std::span<const float> a_keys, std::span<const std::array<float, 2>> a_slopes, std::size_t a_index,
+		float a_cap) noexcept
+	{
+		if (a_index >= a_keys.size() || a_slopes.size() != a_keys.size()) {
+			return false;
+		}
+		const auto steep = [&](std::size_t a_n) { return std::fabs(a_slopes[a_n][0]) + std::fabs(a_slopes[a_n][1]); };
+		const auto safe = [&](std::size_t a_lo) {
+			if (a_lo + 1 >= a_keys.size()) {
+				return true;
+			}
+			// the stretch's keys as GlowKey writes them: a negative key plays as 0, so the bound starts there
+			const float top = (std::max)({ a_keys[a_lo], a_keys[a_lo + 1], 0.0f });
+			return top < a_cap && top + (4.0f / 27.0f) * (steep(a_lo) + steep(a_lo + 1)) <= a_cap;
+		};
+		return a_keys[a_index] < a_cap && safe(a_index) && (a_index == 0 || safe(a_index - 1));
+	}
+
 	// the events a graph sends as its posture changes: tailSneakIdle, tailMTIdle, tailCombatIdle and so on. In any case: the game's string pool
 	// keeps the casing it saw first
 	[[nodiscard]] inline bool PostureTag(std::string_view a_tag)
 	{
 		return SameText(a_tag.substr(0, 4), "tail");
+	}
+
+	// a new copy's colour and glow keys against the keys painted last (Colors.cpp WatchReload). A copy's interpolators share the cached
+	// model's key data (NiColorInterpolator / NiFloatInterpolator CreateClone take the source's data pointer), and keys are painted on the
+	// main thread only: a copy whose keys are the painted ones wears its look already; one whose keys are elsewhere comes from a model the
+	// game loaded again since - painted once on the main thread, not again while that paint is queued
+	enum class KeyWatch : std::uint8_t
+	{
+		kPainted,
+		kQueue,
+		kQueued
+	};
+
+	[[nodiscard]] constexpr KeyWatch WatchKeys(const void* a_painted, const void* a_seen, bool a_queued) noexcept
+	{
+		if (!a_seen || a_seen == a_painted) {
+			return KeyWatch::kPainted;
+		}
+		return a_queued ? KeyWatch::kQueued : KeyWatch::kQueue;
+	}
+
+	// a palette block's colour keys all written as the block's own row coordinate, so its controller keeps writing what the block was
+	// loaded with (Colors.cpp FindTracks at load, PinTracks for a model the game loaded again): a_at(n) is key n's value. A track whose
+	// key count is not the one read at load is another shape: nothing is written. True when written
+	template <class At, class Value>
+	constexpr bool PinKeys(std::uint32_t a_count, std::size_t a_read, At&& a_at, const Value& a_base)
+	{
+		if (a_count != a_read) {
+			return false;
+		}
+		for (std::uint32_t n = 0; n < a_count; ++n) {
+			a_at(n) = a_base;
+		}
+		return true;
 	}
 }

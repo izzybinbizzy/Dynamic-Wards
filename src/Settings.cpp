@@ -84,8 +84,15 @@ namespace Plugin
 
 	bool SettingsDamaged() noexcept { return gDamaged.load(std::memory_order_relaxed); }
 
-	std::string AdvancedUnread() { return gAdvancedUnread.load(std::memory_order_acquire) ? gUnreadFiles : std::string{}; }
-	bool        AdvancedDamaged() noexcept { return gAdvancedDamaged.load(std::memory_order_acquire); }
+	std::string AdvancedUnread()
+	{
+		if (!gAdvancedUnread.load(std::memory_order_acquire)) {
+			return {};
+		}
+		// a failed read that could store no file name (no memory then) still names the Advanced Settings, so the menu keeps its warning
+		return gUnreadFiles.empty() ? std::string(kAdvancedTitle) + " - Advanced Settings" : gUnreadFiles;
+	}
+	bool AdvancedDamaged() noexcept { return gAdvancedDamaged.load(std::memory_order_acquire); }
 
 	// Any thread (the menu queues it onto the main thread; DevBench saves on its own). Written beside the file and moved over
 	// it, as RELight - Spell Addon and Illuminated save theirs: a crash or a full disk mid-write leaves the old file, never half
