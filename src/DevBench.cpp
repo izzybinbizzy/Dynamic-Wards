@@ -375,7 +375,7 @@ namespace Plugin
 	{
 		// the event's text is built here, before Emit's own guard
 		Guarded("devbench event", [&]() {
-			DevBenchGlue::Emit("dynamicwards.applied", json{ { "why", a_why ? a_why : "" }, { "found", a_found }, { "dressed", a_dressed } });
+			DevBenchGlue::Emit("dynamicwards.applied", [&] { return json{ { "why", a_why ? a_why : "" }, { "found", a_found }, { "dressed", a_dressed } }; });
 		});
 	}
 

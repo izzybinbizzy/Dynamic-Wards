@@ -574,6 +574,7 @@ namespace Plugin
 			std::uint32_t                         letGo{ 0 };        // the hand's let-go count when the call was made (gHandLetGo)
 			bool                                  restore{ false };  // a refused equip left the hand empty: the next send equips it only
 			RE::FormID                            spellId{ 0 };      // the spell looked up again before an empty hand's equip uses it
+			std::uint8_t                          tries{ 0 };        // refused equips of ours that left this hand empty in a row
 		};
 
 		// each hand's count of spells she let go (DeselectSpellImpl, Others.cpp; our own re-equip's not counted): an owed call made
@@ -705,9 +706,11 @@ namespace Plugin
 				const char* side = hand == 0 ? "left" : "right";
 				// the spell is read only while the hand still holds it: a spell made at run time may be gone once the hand let it go; a hand
 				// a refused equip of ours left empty has its spell looked up again by its id first
-				auto*      held = player->GetEquippedObject(hand == 0);
-				const bool holds = held && skyrim_cast<RE::SpellItem*>(held) == spell;
-				const bool refill = !held && call.restore && RE::TESForm::LookupByID<RE::SpellItem>(call.spellId) == spell;
+				auto* held = player->GetEquippedObject(hand == 0);
+				// a hand that let its spell go since the call was made (a listener's own re-equip) copied the art afresh: owed nothing
+				const bool letGoSince = (hand == 0 || hand == 1) && call.letGo != gHandLetGo[static_cast<std::size_t>(hand)].load(std::memory_order_relaxed);
+				const bool holds = held && !letGoSince && skyrim_cast<RE::SpellItem*>(held) == spell;
+				const bool refill = !held && !letGoSince && call.restore && RE::TESForm::LookupByID<RE::SpellItem>(call.spellId) == spell;
 				a_out[i] = !holds && !refill ? Sent::kGone : HandCasting(hand) ? Sent::kCasting :
 				                                                                 Sent::kDone;
 				const auto* caster = player->GetActorRuntimeData().magicCasters[hand];
@@ -1161,26 +1164,38 @@ namespace Plugin
 			}
 		}
 
-		// one entry per hand and spell in a_list, the wards of a second merged into the first
-		void AddCall(std::vector<HandCall>& a_list, const HandCall& a_call)
+		// one entry per hand and spell in a_list, the wards of a second merged into the first. Taken by value: a caller that moves its
+		// record in (AfterSend, into room it made first) allocates nothing here when the entry is new or holds those wards already
+		void AddCall(std::vector<HandCall>& a_list, HandCall a_call)
 		{
 			const auto it = std::ranges::find_if(a_list, [&](const HandCall& a_c) { return a_c.hand == a_call.hand && a_c.spell == a_call.spell; });
 			if (it == a_list.end()) {
-				a_list.push_back(a_call);
+				a_list.push_back(std::move(a_call));
 			} else {
 				MergeEffects(it->changed, a_call.changed);
 				MergeEffects(it->answers, a_call.answers);
 				it->letGo = std::max(it->letGo, a_call.letGo);
 				it->restore = it->restore || a_call.restore;
+				it->tries = (std::max)(it->tries, a_call.tries);
 			}
 		}
 
 		// gLock held: a hand waits for its re-equip
-		void Defer(const HandCall& a_call)
+		void Defer(HandCall a_call)
 		{
-			AddCall(gSwapDeferred, a_call);
+			AddCall(gSwapDeferred, std::move(a_call));
 			ArmOwed();
 		}
+
+		// gLock held, before a send: room for every hand of it in the waiting list, so AfterSend's records never need memory once a
+		// hand may be empty
+		void RoomForSend(std::size_t a_hands)
+		{
+			gSwapDeferred.reserve(gSwapDeferred.size() + a_hands);
+		}
+
+		// an emptied hand asks for its art check at once this many times in a row; after that it waits for her next action
+		constexpr std::uint8_t kEmptiedTries = 3;
 
 		// gLock held: a waiting entry of this hand and spell rides in this call, one re-equip for both. The entry stays in the list
 		// until DropDeferred, once the whole batch is built
@@ -1207,16 +1222,25 @@ namespace Plugin
 		// that merge fails; a hand with a final outcome leaves the waiting list; a re-equipped hand marks the swaps it answered (with
 		// a_action, her action count before the send) and leaves the owed list, so the next menu apply does not re-equip it again; a hand
 		// holding another spell is owed nothing
-		void AfterSend(const std::vector<HandCall>& a_hands, const Sents& a_sent, std::uint32_t a_action)
+		// true when a hand an equip of ours left empty should be filled again by an art check now (the caller queues it, outside gLock)
+		bool AfterSend(std::vector<HandCall>& a_hands, const Sents& a_sent, std::uint32_t a_action)
 		{
 			const auto outcome = [&](std::size_t a_i) { return a_i < a_sent.size() ? a_sent[a_i] : Sent::kNotRun; };
+			bool       refill = false;
+			// the outcomes kept first: each hand's identity, before a record is moved out of the list
+			std::array<std::pair<std::int32_t, RE::SpellItem*>, 2> who{};
+			for (std::size_t i = 0; i < a_hands.size() && i < who.size(); ++i) {
+				who[i] = { a_hands[i].hand, a_hands[i].spell };
+			}
 			for (std::size_t i = 0; i < a_hands.size(); ++i) {
 				if (const auto o = outcome(i); o == Sent::kCasting || o == Sent::kNotRun) {
-					Defer(a_hands[i]);
+					Defer(std::move(a_hands[i]));
 				} else if (o == Sent::kEmptied) {
-					auto back = a_hands[i];
+					auto& back = a_hands[i];
 					back.restore = true;
-					Defer(back);
+					back.tries = static_cast<std::uint8_t>(back.tries + 1);
+					refill = refill || back.tries <= kEmptiedTries;
+					Defer(std::move(back));
 				}
 			}
 			for (std::size_t i = 0; i < a_hands.size(); ++i) {
@@ -1225,7 +1249,8 @@ namespace Plugin
 				if (o == Sent::kCasting || o == Sent::kNotRun || o == Sent::kEmptied) {
 					continue;
 				}
-				const auto same = [&](const HandCall& a_c) { return a_c.hand == call.hand && a_c.spell == call.spell; };
+				const auto [hand, spell] = i < who.size() ? who[i] : std::pair<std::int32_t, RE::SpellItem*>{ call.hand, call.spell };
+				const auto same = [hand, spell](const HandCall& a_c) { return a_c.hand == hand && a_c.spell == spell; };
 				std::erase_if(gSwapDeferred, same);
 				if (o != Sent::kDone) {
 					continue;
@@ -1236,6 +1261,7 @@ namespace Plugin
 				}
 			}
 			ArmOwed();
+			return refill;
 		}
 
 		// the deferred hands now free. Main thread, no lock
@@ -1265,9 +1291,19 @@ namespace Plugin
 				return;
 			}
 			const auto action = gHerActions.load();
+			{
+				std::scoped_lock l{ gLock };
+				RoomForSend(now.size());
+			}
 			SendHands(now, sent);
-			std::scoped_lock l{ gLock };
-			AfterSend(now, sent, action);
+			bool refill = false;
+			{
+				std::scoped_lock l{ gLock };
+				refill = AfterSend(now, sent, action);
+			}
+			if (refill) {
+				(void)QueueArtCheck("as an equip of ours left her hand empty");
+			}
 		}
 	}
 
@@ -1589,6 +1625,8 @@ namespace Plugin
 				// that finds it free, as a re-equip would end its cast
 				// a hand the swap gate holds back gets no automatic re-equip now; it waits by hand and spell (gOwedHands), so the next menu or
 				// devbench apply re-equips that hand alone (AfterSend takes it out once the hand is refreshed)
+				// an owed hand that let its spell go or holds another now is owed nothing: out before new work is added
+				std::erase_if(gOwedHands, [player = RE::PlayerCharacter::GetSingleton()](const HandCall& a_c) { return !StillOwed(player, a_c); });
 				std::erase_if(hands, [&](const HandCall& a_call) {
 					if (std::ranges::none_of(a_call.changed, [&](const auto* e) { return sendNow.contains(e); })) {
 						AddCall(gOwedHands, a_call);
@@ -1626,7 +1664,8 @@ namespace Plugin
 				ArmOwed();
 			} else {
 				// a background apply takes no hand looks: each hand holding a ward whose art it moved is owed a re-equip at the next menu or
-				// devbench apply, by hand and spell
+				// devbench apply, by hand and spell (an owed hand no longer owed leaves first)
+				std::erase_if(gOwedHands, [player = RE::PlayerCharacter::GetSingleton()](const HandCall& a_c) { return !StillOwed(player, a_c); });
 				for (const auto& call : HandsToRefresh(a_castChanged)) {
 					AddCall(gOwedHands, call);
 				}
@@ -1760,10 +1799,18 @@ namespace Plugin
 		});
 		Sents      sent{ Sent::kNotRun, Sent::kNotRun };
 		const auto action = gHerActions.load();
-		SendHands(done.hands, sent);
 		{
 			std::scoped_lock l{ gLock };
-			AfterSend(done.hands, sent, action);
+			RoomForSend(done.hands.size());
+		}
+		SendHands(done.hands, sent);
+		bool refill = false;
+		{
+			std::scoped_lock l{ gLock };
+			refill = AfterSend(done.hands, sent, action);
+		}
+		if (refill) {
+			(void)QueueArtCheck("as an equip of ours left her hand empty");
 		}
 		WardsApplied(done.why.c_str(), done.targets, done.dressed);
 	}

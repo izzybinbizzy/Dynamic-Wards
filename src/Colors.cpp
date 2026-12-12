@@ -1314,8 +1314,22 @@ namespace Plugin
 		Bury();
 		const auto now = std::chrono::steady_clock::now();
 		std::erase_if(gCopies, [now](const Copy& a_c) {
-			if (now - a_c.at < kCopyHeld || a_c.root->GetRefCount() > 1) {
+			// a copy a master holds for a reloaded model's keys (keyHolder) is held twice by us: let go once nothing else holds it, its
+			// keys read again off the master
+			Master* holder = nullptr;
+			for (auto& row : gRows) {
+				for (auto& m : row.masters) {
+					if (m.keyHolder.get() == a_c.root) {
+						holder = &m;
+					}
+				}
+			}
+			if (now - a_c.at < kCopyHeld || a_c.root->GetRefCount() > (holder ? 2u : 1u)) {
 				return false;
+			}
+			if (holder) {
+				holder->keyHolder.reset();
+				holder->keysAt = KeysAt(holder->root.get(), *holder);
 			}
 			a_c.root->DecRefCount();
 			return true;

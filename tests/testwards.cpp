@@ -773,20 +773,42 @@ namespace
 	}
 }
 
+namespace
+{
+	// each group of checks run once and counted: a group that never ran, or ran no check, fails the run beside the floor
+	int  gTestGroups = 0;
+	void Group(void (*a_group)(), const char* a_name)
+	{
+		const int before = gPassed + gFailed;
+		a_group();
+		++gTestGroups;
+		if (gPassed + gFailed == before) {
+			++gFailed;
+			std::printf("FAIL: the group %s ran no check\n", a_name);
+		}
+	}
+	constexpr int kTestGroups = 12;
+}
+
 int main()
 {
-	Text();
-	Ladder();
-	Ranks();
-	Palettes();
-	Settings();
-	Lights();
-	ScreenColor();
-	HandClone();
-	SwappedHands();
-	SharedKeys();
-	Posture();
-	Advanced();
+	Group(Text, "Text");
+	Group(Ladder, "Ladder");
+	Group(Ranks, "Ranks");
+	Group(Palettes, "Palettes");
+	Group(Settings, "Settings");
+	Group(Lights, "Lights");
+	Group(ScreenColor, "ScreenColor");
+	Group(HandClone, "HandClone");
+	Group(SwappedHands, "SwappedHands");
+	Group(SharedKeys, "SharedKeys");
+	Group(Posture, "Posture");
+	Group(Advanced, "Advanced");
+	if (gTestGroups != kTestGroups) {
+		++gFailed;
+		std::printf("FAIL: %d groups ran, %d are named\n", gTestGroups, kTestGroups);
+	}
+
 	Po3TweaksChecks::Run(Check);  // powerofthree's Tweaks: a form key's two spellings, its ini switch, the verdict, both paths
 	FloorLightChecks::Run(Check);
 	SettingsFileChecks::Run(Check);  // a settings file there but unreadable is never "no file"
