@@ -290,7 +290,9 @@ namespace Plugin
 				.bindFlags = REX::W32::D3D11_BIND_SHADER_RESOURCE,
 				.cpuAccessFlags = 0,
 				.miscFlags = 0 };
-			REX::W32::ID3D11Texture2D*           tex = nullptr;
+			// room for the old palette's grave entry first: once the new texture and view exist, nothing can throw before they are in
+			gGrave.reserve(gGrave.size() + 1);
+			REX::W32::ID3D11Texture2D* tex = nullptr;
 			if (dev->CreateTexture2D(&d, init.data(), &tex) < 0 || !tex) {
 				gLastProblem = std::format("{}: the graphics card refused the texture", a_p.path);
 				return false;
@@ -1017,9 +1019,10 @@ namespace Plugin
 				it->with = a_with;
 				return;
 			}
-			a_root->IncRefCount();
+			// the record first, the reference last: a failure making the record never leaves a reference nothing gives back
 			const auto shared = SharedTracks(a_root);
 			gCopies.push_back({ a_root, a_with, &a_art, std::chrono::steady_clock::now(), shared });
+			a_root->IncRefCount();
 			++gCopiesNoted;
 			gSharedSeen += shared;
 			gSharedMost = std::max(gSharedMost, shared);
@@ -1074,9 +1077,15 @@ namespace Plugin
 			if (WatchKeys(it->keysAt, seen, false) != KeyWatch::kQueue || row.live.c == 0xFFFFFFFF) {
 				return;
 			}
-			it->keyHolder = a_copy;
-			PinTracks(a_copy.get(), *it, CopyProps(a_copy.get()));
-			PaintKeys(*it, LookOf(row.live));
+			// a paint that fails part way is owed to the next apply (keysOwed), and the error goes on to the task's guard
+			try {
+				it->keyHolder = a_copy;
+				PinTracks(a_copy.get(), *it, CopyProps(a_copy.get()));
+				PaintKeys(*it, LookOf(row.live));
+			} catch (...) {
+				row.keysOwed = true;
+				throw;
+			}
 			++gReloads;
 			SKSE::log::info("colors: the game loaded {} again; its keys painted on the main thread", a_model);
 		}
@@ -1096,12 +1105,18 @@ namespace Plugin
 			if (WatchKeys(it->keysAt, seen, std::ranges::find(it->queuedKeys, seen) != it->queuedKeys.end()) != KeyWatch::kQueue) {
 				return;
 			}
-			// the task is built first: a failure to build it never leaves the array marked queued with nothing queued
-			const RE::NiPointer<RE::NiAVObject> held(a_copy);
-			auto                                task = [held, slot = a_art.slot, model = a_art.model]() { PaintReloaded(slot, model, held); };
-			it->queuedKeys.push_back(seen);
-			if (!Later("reloaded ward model", std::move(task))) {
-				it->queuedKeys.pop_back();
+			// the task is built first: a failure to build it never leaves the array marked queued with nothing queued, and any failure
+			// here leaves the paint owed to the next apply, never lost
+			try {
+				const RE::NiPointer<RE::NiAVObject> held(a_copy);
+				auto                                task = [held, slot = a_art.slot, model = a_art.model]() { PaintReloaded(slot, model, held); };
+				it->queuedKeys.push_back(seen);
+				if (!Later("reloaded ward model", std::move(task))) {
+					it->queuedKeys.pop_back();
+					row.keysOwed = true;
+				}
+			} catch (...) {
+				std::erase(it->queuedKeys, seen);
 				row.keysOwed = true;
 			}
 		}
@@ -1314,6 +1329,11 @@ namespace Plugin
 		Bury();
 		const auto now = std::chrono::steady_clock::now();
 		std::erase_if(gCopies, [now](const Copy& a_c) {
+			// too young, or held by more than our two holds at most: passed over before any master is looked through
+			const auto count = a_c.root->GetRefCount();
+			if (now - a_c.at < kCopyHeld || count > 2u) {
+				return false;
+			}
 			// a copy a master holds for a reloaded model's keys (keyHolder) is held twice by us: let go once nothing else holds it, its
 			// keys read again off the master
 			Master* holder = nullptr;
@@ -1324,7 +1344,7 @@ namespace Plugin
 					}
 				}
 			}
-			if (now - a_c.at < kCopyHeld || a_c.root->GetRefCount() > (holder ? 2u : 1u)) {
+			if (count > (holder ? 2u : 1u)) {
 				return false;
 			}
 			if (holder) {

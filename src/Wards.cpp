@@ -1223,6 +1223,9 @@ namespace Plugin
 		// a_action, her action count before the send) and leaves the owed list, so the next menu apply does not re-equip it again; a hand
 		// holding another spell is owed nothing
 		// true when a hand an equip of ours left empty should be filled again by an art check now (the caller queues it, outside gLock)
+		void RecordAnswers(std::vector<HandCall>& a_hands, const Sents& a_sent, std::uint32_t a_action,
+			const std::array<std::pair<std::int32_t, RE::SpellItem*>, 2>& a_who);
+
 		bool AfterSend(std::vector<HandCall>& a_hands, const Sents& a_sent, std::uint32_t a_action)
 		{
 			const auto outcome = [&](std::size_t a_i) { return a_i < a_sent.size() ? a_sent[a_i] : Sent::kNotRun; };
@@ -1243,6 +1246,22 @@ namespace Plugin
 					Defer(std::move(back));
 				}
 			}
+			// every hand that waits is in the list: the owed flag is armed now, before any answer is recorded
+			ArmOwed();
+			// the swap answers only keep a swap from being sent twice: a failure recording them never stops the refill asked for above
+			try {
+				RecordAnswers(a_hands, a_sent, a_action, who);
+			} catch (...) {
+			}
+			ArmOwed();
+			return refill;
+		}
+
+		void RecordAnswers(std::vector<HandCall>& a_hands, const Sents& a_sent, std::uint32_t a_action,
+			const std::array<std::pair<std::int32_t, RE::SpellItem*>, 2>& a_who)
+		{
+			const auto outcome = [&](std::size_t a_i) { return a_i < a_sent.size() ? a_sent[a_i] : Sent::kNotRun; };
+			const auto who = a_who;
 			for (std::size_t i = 0; i < a_hands.size(); ++i) {
 				const auto& call = a_hands[i];
 				const auto  o = outcome(i);
@@ -1260,8 +1279,6 @@ namespace Plugin
 					gSwapSent.insert_or_assign(e, a_action);
 				}
 			}
-			ArmOwed();
-			return refill;
 		}
 
 		// the deferred hands now free. Main thread, no lock
@@ -1594,6 +1611,8 @@ namespace Plugin
 					}
 					send.push_back(std::move(call));
 				}
+				// room for the batch's waiting entries first: a reservation that fails throws before any source list is emptied
+				RoomForSend(send.size());
 				gOwedHands.clear();
 				DropDeferred(send);
 				ArmOwed();
