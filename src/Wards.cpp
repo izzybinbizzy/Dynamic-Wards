@@ -1319,7 +1319,20 @@ namespace Plugin
 				refill = AfterSend(now, sent, action);
 			}
 			if (refill) {
-				(void)QueueArtCheck("as an equip of ours left her hand empty");
+				// SKSE runs a task added while its queue drains in that same drain (skse64 Hooks_Threads.cpp ProcessTasks pops until empty),
+				// so a retry queued straight from here could spend every try in one frame: it hops through one UI task first, which runs
+				// outside this drain, and its art check lands in a later one
+				bool hopped = false;
+				try {
+					if (auto* tasks = SKSE::GetTaskInterface()) {
+						tasks->AddUITask([]() { Guarded("emptied hand retry", []() { (void)QueueArtCheck("as an equip of ours left her hand empty"); }); });
+						hopped = true;
+					}
+				} catch (...) {
+				}
+				if (!hopped) {
+					(void)QueueArtCheck("as an equip of ours left her hand empty");
+				}
 			}
 		}
 	}
@@ -1662,6 +1675,9 @@ namespace Plugin
 				// a hand sent now takes its waiting entry with it, so the art check's settling never re-equips it a second time: every merge
 				// first, the entries dropped after them - last, so nothing that can throw runs between the drop and the send (the line below
 				// is guarded)
+				// the waiting list's room for the send's outcomes is made first, as the menu's batch does: a failed reservation then throws
+				// before any waiting entry is dropped, so no refresh owed is lost
+				RoomForSend(hands.size());
 				for (auto& call : hands) {
 					MergeDeferred(call);
 				}
@@ -1811,16 +1827,19 @@ namespace Plugin
 			done.hands = HandsAfterColors(done.why, std::move(done.castChanged));
 		}
 		// the hands picked above hold entries taken from the waiting list: nothing between here and AfterSend may throw past them
-		Guarded("apply's shields and line", [&]() {
-			MoveShieldWards(done.shields);
+		// each step its own guard: a failed shield move or log line never keeps the art-change notice from the listeners
+		Guarded("apply's shields", [&]() { MoveShieldWards(done.shields); });
+		Guarded("apply's art-change notice", [&]() {
+			if (auto* messaging = done.artChanged ? SKSE::GetMessagingInterface() : nullptr) {
+				messaging->Dispatch(kArtChanged, nullptr, 0, nullptr);
+			}
+		});
+		Guarded("apply's line", [&]() {
 			const auto& c = done.changes;
 			SKSE::log::info("apply ({}): {} dressed; changed {} art, {} light, {} shield; {} hand(s) to re-equip; ward light {}, colored lights {}; dome {}",
 				done.why, done.dressed, c.art, c.light, c.shield, done.hands.size(), done.light ? "on" : "off", ColoredLightsOn() ? "on" : "off",
 				!done.use360 ? "normal" : done.unlocked ? "360 (unlocked)" :
 														  "360 (locked)");
-			if (auto* messaging = done.artChanged ? SKSE::GetMessagingInterface() : nullptr) {
-				messaging->Dispatch(kArtChanged, nullptr, 0, nullptr);
-			}
 		});
 		Sents      sent{ Sent::kNotRun, Sent::kNotRun };
 		const auto action = gHerActions.load();
