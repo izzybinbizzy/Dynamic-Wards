@@ -12,6 +12,7 @@
 #include "SettingsText.h"
 #include "WardMath.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -776,9 +777,16 @@ namespace
 namespace
 {
 	// each group of checks run once and counted: a group that never ran, or ran no check, fails the run beside the floor
-	int  gTestGroups = 0;
-	void Group(void (*a_group)(), const char* a_name)
+	int                     gTestGroups = 0;
+	std::vector<void (*)()> gGroupsRun;
+	void                    Group(void (*a_group)(), const char* a_name)
 	{
+		// each group once: a group called twice in place of another would keep the count and leave the other untested
+		if (std::ranges::find(gGroupsRun, a_group) != gGroupsRun.end()) {
+			++gFailed;
+			std::printf("FAIL: the group %s is run twice\n", a_name);
+		}
+		gGroupsRun.push_back(a_group);
 		const int before = gPassed + gFailed;
 		a_group();
 		++gTestGroups;

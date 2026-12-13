@@ -290,8 +290,11 @@ namespace Plugin
 				.bindFlags = REX::W32::D3D11_BIND_SHADER_RESOURCE,
 				.cpuAccessFlags = 0,
 				.miscFlags = 0 };
-			// room for the old palette's grave entry first: once the new texture and view exist, nothing can throw before they are in
-			gGrave.reserve(gGrave.size() + 1);
+			// room for the old palette's grave entry first: once the new texture and view exist, nothing can throw before they are in.
+			// Grown by doubling, so a colour drag that retires many palettes moves the list a few times, not once per palette
+			if (gGrave.size() == gGrave.capacity()) {
+				gGrave.reserve((std::max)(std::size_t{ 8 }, gGrave.capacity() * 2));
+			}
 			REX::W32::ID3D11Texture2D* tex = nullptr;
 			if (dev->CreateTexture2D(&d, init.data(), &tex) < 0 || !tex) {
 				gLastProblem = std::format("{}: the graphics card refused the texture", a_p.path);
@@ -872,20 +875,6 @@ namespace Plugin
 			return out;
 		}
 
-		// main thread, gLock held: a model's colour and glow keys in a look, and through them every copy of it (copies share the model's key
-		// data), then the keys painted recorded. A reloaded model's keys go through the copy held for it, beside the first model's
-		void PaintKeys(Master& a_m, const Look& a_look)
-		{
-			TintTracks(a_m.root.get(), a_m, PropsOf(a_m), a_look);
-			a_m.keysAt = KeysAt(a_m.root.get(), a_m);
-			if (a_m.keyHolder) {
-				if (const auto props = CopyProps(a_m.keyHolder.get()); props.size() == a_m.blocks.size()) {
-					TintTracks(a_m.keyHolder.get(), a_m, props, a_look);
-					a_m.keysAt = KeysAt(a_m.keyHolder.get(), a_m);
-				}
-			}
-		}
-
 		// main thread, gLock held: a palette block's colour keys on a model the game loaded again (reached through a copy that shares them),
 		// pinned to the block's row coordinate as FindTracks pinned the first model's - else they fade along the palette again
 		void PinTracks(RE::NiAVObject* a_root, const Master& a_m, const std::vector<RE::BSEffectShaderProperty*>& a_props)
@@ -907,6 +896,23 @@ namespace Plugin
 					if (keys) {
 						(void)PinKeys(keys->GetKeyCount(0), t.grey.size(), [&](std::uint32_t a_n) -> RE::NiPoint3& { return KeyValue(keys, a_n); }, base);
 					}
+				}
+			}
+		}
+
+		// main thread, gLock held: a model's colour and glow keys in a look, and through them every copy of it (copies share the model's key
+		// data), then the keys painted recorded. A reloaded model's keys go through the copy held for it, beside the first model's
+		void PaintKeys(Master& a_m, const Look& a_look)
+		{
+			TintTracks(a_m.root.get(), a_m, PropsOf(a_m), a_look);
+			a_m.keysAt = KeysAt(a_m.root.get(), a_m);
+			if (a_m.keyHolder) {
+				if (const auto props = CopyProps(a_m.keyHolder.get()); props.size() == a_m.blocks.size()) {
+					// pinned before the tint: a reload task that stopped before its own pin leaves the holder's palette tracks as loaded,
+					// and these keys are then recorded as painted (pinning again changes nothing on keys already pinned)
+					PinTracks(a_m.keyHolder.get(), a_m, props);
+					TintTracks(a_m.keyHolder.get(), a_m, props, a_look);
+					a_m.keysAt = KeysAt(a_m.keyHolder.get(), a_m);
 				}
 			}
 		}
