@@ -1676,9 +1676,15 @@ namespace Plugin
 				return hands;
 			}
 			if (fresh) {
-				// every hand copies its art afresh: nothing is owed to a hand that still holds its spell
+				// every hand copies its art afresh: nothing is owed to a hand that still holds its spell. A loading screen within the same
+				// game keeps a hand our refused equip left empty (a restore entry): no loading screen equips it again, so dropping it would
+				// lose her spell from that hand; the next art check that finds the hand free fills it as before
 				gSwapSent.clear();
-				gSwapDeferred.clear();
+				if (a_why == kWhyLoadingScreen) {
+					std::erase_if(gSwapDeferred, [](const HandCall& a_c) { return !a_c.restore; });
+				} else {
+					gSwapDeferred.clear();
+				}
 				gOwedHands.clear();
 				ArmOwed();
 			} else {
