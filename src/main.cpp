@@ -27,6 +27,7 @@
 //   tests\testwards.cpp the off-game tests of WardMath.h and SettingsText.h, built and run by every
 //                      SE build of the plugin
 
+#include "EngineFixesCheck.h"
 #include "Plugin.h"
 #include "Po3Tweaks.h"
 #include "RuntimeGuard.h"
@@ -252,6 +253,7 @@ namespace
 	{
 		switch (a_msg->type) {
 		case SKSE::MessagingInterface::kPostLoad:
+			EngineFixesCheck::Judge("Dynamic Wards");
 			InstallOthers();
 			InstallAnimationHook();
 			InstallBodyWatch();

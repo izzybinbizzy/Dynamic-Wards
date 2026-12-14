@@ -182,7 +182,7 @@ namespace Plugin
 				a_set(value);
 			}
 			SliderDone();
-			SetItemTooltip("%s", a_tip);
+			MenuStyle::ItemTip(a_tip);
 		}
 
 		// one setting's switch: saved and applied when clicked
@@ -193,7 +193,7 @@ namespace Plugin
 				a_set(on);
 				Changed();
 			}
-			SetItemTooltip("%s", a_tip);
+			MenuStyle::ItemTip(a_tip);
 		}
 
 		// a setting's own control beside it, or on the next line when the panel is too narrow for its a_width
@@ -244,9 +244,9 @@ namespace Plugin
 				const auto c = ShownColor(i);
 				ColorButton(std::format("##rank{}", i).c_str(), c ? Vec(*c) : Vec(0x404040), ImGuiColorEditFlags_NoAlpha | ImGuiColorEditFlags_NoTooltip,
 					ImVec2(48.0f, 22.0f));
-				SetItemTooltip("%s", c         ? Fill(T("{}: #{}"), std::string(T(kRowLabel[i])), HexColor(*c)).c_str() :
-									 LeftTo(i) ? Fill(T("{}: {}'s look"), std::string(T(kRowLabel[i])), std::string(LeftTo(i))).c_str() :
-												 T(kRowLabel[i]));
+				MenuStyle::ItemTip(c         ? Fill(T("{}: #{}"), std::string(T(kRowLabel[i])), HexColor(*c)).c_str() :
+								   LeftTo(i) ? Fill(T("{}: {}'s look"), std::string(T(kRowLabel[i])), std::string(LeftTo(i))).c_str() :
+											   T(kRowLabel[i]));
 			}
 		}
 
@@ -344,7 +344,7 @@ namespace Plugin
 					heldLadder.reset();  // the pickers show the preset's colors, not a drag before it
 					heldRow = {};
 				}
-				SetItemTooltip("%s", T(sc.tip));
+				MenuStyle::ItemTip(T(sc.tip));
 				PopID();
 			}
 
@@ -362,7 +362,7 @@ namespace Plugin
 				SetLadderStages(stages + kMinStages);
 				Changed();
 			}
-			SetItemTooltip("%s",
+			MenuStyle::ItemTip(
 				T("How many color steps the ranks get; 4 or 5 give Expert and Master wards their own."));
 			SameLine();
 			SettingToggle(T("Reverse the ladder"), LadderReversed, SetLadderReversed,
@@ -444,7 +444,7 @@ namespace Plugin
 				a_held.reset();
 				Changed();
 			}
-			SetItemTooltip("%s", T(kLookTip[a_look]));
+			MenuStyle::ItemTip(T(kLookTip[a_look]));
 			// beside its pick, never under it
 			if (LookOf(a_look).mode == LookMode::kCustom) {
 				const char* missing = LookArtInstalled(a_look) ? nullptr : T("This look's meshes are not installed - install Dynamic Wards again.");
@@ -490,7 +490,7 @@ namespace Plugin
 				}
 				Changed();
 			}
-			SetItemTooltip("%s", T("Every group back to Default."));
+			MenuStyle::ItemTip(T("Every group back to Default."));
 		}
 
 		// a tick per mod whose wards were found: a ticked mod's wards keep their own look
@@ -524,7 +524,7 @@ namespace Plugin
 					names += Fill(T(" and {} more"), std::to_string(m.wards.size() - 8));
 				}
 				const auto tip = Fill(T("Its wards: {}."), names);
-				SetItemTooltip("%s", safe ? tip.c_str() : (tip + " " + T("Its file name cannot be kept in the settings file, so it cannot be ticked.")).c_str());
+				MenuStyle::ItemTip(safe ? tip.c_str() : (tip + " " + T("Its file name cannot be kept in the settings file, so it cannot be ticked.")).c_str());
 			}
 		}
 
@@ -537,7 +537,7 @@ namespace Plugin
 			FontAwesome::Pop();
 			SameLine();
 			TextColored(MenuStyle::gTheme.accent, "%s", a_text);
-			SetItemTooltip("%s", a_tip);
+			MenuStyle::ItemTip(a_tip);
 			Separator();
 		}
 
@@ -579,7 +579,7 @@ namespace Plugin
 						SetUnlockRule(static_cast<Unlock>(rule));
 						Changed();
 					}
-					SetItemTooltip("%s",
+					MenuStyle::ItemTip(
 						T("Until then the wards use the normal dome in their own color."));
 					if (UnlockRule() == Unlock::kPerk) {
 						const auto& perks = WardPerks();
@@ -672,7 +672,7 @@ namespace Plugin
 					SetShieldDome(row, static_cast<ShieldDome>(pick));
 					Changed();
 				}
-				SetItemTooltip("%s",
+				MenuStyle::ItemTip(
 					T("Which dome this shield's ward wears, or Off for no ward; the 360 dome needs 360 Ward and its unlock."));
 				PopID();
 			}
