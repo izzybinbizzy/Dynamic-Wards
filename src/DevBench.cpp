@@ -69,8 +69,13 @@ namespace Plugin
 		// descriptors (glue check)
 		void Refuse(void* a_sink, DevBenchAPI::WriteFn a_write, const char* a_reply = "{\"ok\":false,\"error\":\"Dynamic Wards could not handle that\"}") noexcept
 		{
-			if (a_write) {
+			if (!a_write) {
+				return;
+			}
+			try {
 				a_write(a_sink, a_reply);
+			} catch (...) {
+				return;  // the writer is called once: its throw ends here
 			}
 		}
 

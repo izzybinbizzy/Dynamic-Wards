@@ -575,6 +575,7 @@ namespace Plugin
 			bool                                  restore{ false };  // a refused equip left the hand empty: the next send equips it only
 			RE::FormID                            spellId{ 0 };      // the spell looked up again before an empty hand's equip uses it
 			std::uint8_t                          tries{ 0 };        // refused equips of ours that left this hand empty in a row
+			bool                                  wait{ false };     // its refill waits for QueueRefill's later drain
 		};
 
 		// each hand's count of spells she let go (DeselectSpellImpl, Others.cpp; our own re-equip's not counted): an owed call made
@@ -731,6 +732,14 @@ namespace Plugin
 				gOwnEquip = true;
 				if (!refill) {
 					EquipBySlot(equipManager, false, player, spell, static_cast<std::uint32_t>(hand));
+				}
+				// a listener of the unequip that put something else in that hand meanwhile wins: it is newer than the spell this puts back
+				const auto* newer = player->GetEquippedObject(hand == 0);
+				if (newer && skyrim_cast<const RE::SpellItem*>(newer) != spell) {
+					gOwnEquip = false;
+					a_out[i] = Sent::kGone;
+					Guarded("hand refresh line", [&]() { SKSE::log::info("hand refresh ({}): another object came into the hand as its spell left - left there", side); });
+					continue;
 				}
 				const bool alive = RE::TESForm::LookupByID<RE::SpellItem>(id) == spell;
 				if (alive) {
@@ -1171,12 +1180,17 @@ namespace Plugin
 			const auto it = std::ranges::find_if(a_list, [&](const HandCall& a_c) { return a_c.hand == a_call.hand && a_c.spell == a_call.spell; });
 			if (it == a_list.end()) {
 				a_list.push_back(std::move(a_call));
+			} else if (it->letGo != a_call.letGo) {
+				// her hand let the spell go between the two: the older is owed nothing, and its refused equips count for nothing
+				if (it->letGo < a_call.letGo) {
+					*it = std::move(a_call);
+				}
 			} else {
 				MergeEffects(it->changed, a_call.changed);
 				MergeEffects(it->answers, a_call.answers);
-				it->letGo = std::max(it->letGo, a_call.letGo);
 				it->restore = it->restore || a_call.restore;
 				it->tries = (std::max)(it->tries, a_call.tries);
+				it->wait = it->wait || a_call.wait;
 			}
 		}
 
@@ -1201,7 +1215,7 @@ namespace Plugin
 		// until DropDeferred, once the whole batch is built
 		void MergeDeferred(HandCall& a_call)
 		{
-			const auto it = std::ranges::find_if(gSwapDeferred, [&](const HandCall& a_d) { return a_d.hand == a_call.hand && a_d.spell == a_call.spell; });
+			const auto it = std::ranges::find_if(gSwapDeferred, [&](const HandCall& a_d) { return a_d.hand == a_call.hand && a_d.spell == a_call.spell && a_d.letGo == a_call.letGo; });
 			if (it == gSwapDeferred.end()) {
 				return;
 			}
@@ -1242,7 +1256,8 @@ namespace Plugin
 					auto& back = a_hands[i];
 					back.restore = true;
 					back.tries = static_cast<std::uint8_t>(back.tries + 1);
-					refill = refill || back.tries <= kEmptiedTries;
+					back.wait = back.tries <= kEmptiedTries;
+					refill = refill || back.wait;
 					Defer(std::move(back));
 				}
 			}
@@ -1281,6 +1296,34 @@ namespace Plugin
 			}
 		}
 
+		// a refused equip's refill, in a later drain: SKSE runs a task added while its queue drains in that same drain (skse64
+		// Hooks_Threads.cpp ProcessTasks pops until empty), so a retry queued straight from a main-thread task could spend every try on
+		// the state that just refused it. It hops through one UI task first, which runs outside this drain; until then no art check
+		// sends that hand
+		void QueueRefill()
+		{
+			const auto retry = []() {
+				{
+					std::scoped_lock l{ gLock };
+					for (auto& call : gSwapDeferred) {
+						call.wait = false;
+					}
+				}
+				(void)QueueArtCheck("as an equip of ours left her hand empty");
+			};
+			bool hopped = false;
+			try {
+				if (auto* tasks = SKSE::GetTaskInterface()) {
+					tasks->AddUITask([retry]() { Guarded("emptied hand retry", retry); });
+					hopped = true;
+				}
+			} catch (...) {
+			}
+			if (!hopped) {
+				retry();
+			}
+		}
+
 		// the deferred hands now free. Main thread, no lock
 		// held on entry
 		void SettleOwedHands()
@@ -1296,7 +1339,7 @@ namespace Plugin
 				// the free hands are sent as copies: each waiting entry stays until AfterSend has its outcome
 				now.reserve(gSwapDeferred.size());
 				for (const auto& call : gSwapDeferred) {
-					if (StillOwed(player, call) && !HandCasting(call.hand)) {
+					if (!call.wait && StillOwed(player, call) && !HandCasting(call.hand)) {
 						now.push_back(call);
 					}
 				}
@@ -1319,20 +1362,7 @@ namespace Plugin
 				refill = AfterSend(now, sent, action);
 			}
 			if (refill) {
-				// SKSE runs a task added while its queue drains in that same drain (skse64 Hooks_Threads.cpp ProcessTasks pops until empty),
-				// so a retry queued straight from here could spend every try in one frame: it hops through one UI task first, which runs
-				// outside this drain, and its art check lands in a later one
-				bool hopped = false;
-				try {
-					if (auto* tasks = SKSE::GetTaskInterface()) {
-						tasks->AddUITask([]() { Guarded("emptied hand retry", []() { (void)QueueArtCheck("as an equip of ours left her hand empty"); }); });
-						hopped = true;
-					}
-				} catch (...) {
-				}
-				if (!hopped) {
-					(void)QueueArtCheck("as an equip of ours left her hand empty");
-				}
+				QueueRefill();
 			}
 		}
 	}
@@ -1854,7 +1884,7 @@ namespace Plugin
 			refill = AfterSend(done.hands, sent, action);
 		}
 		if (refill) {
-			(void)QueueArtCheck("as an equip of ours left her hand empty");
+			QueueRefill();
 		}
 		WardsApplied(done.why.c_str(), done.targets, done.dressed);
 	}
