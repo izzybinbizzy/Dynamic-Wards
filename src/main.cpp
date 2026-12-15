@@ -318,7 +318,13 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	const auto* decl = SKSE::PluginDeclaration::GetSingleton();
 	const auto  ver = decl ? std::format("{}.{}", decl->GetVersion().major(), decl->GetVersion().minor()) : std::string("?");
 	SKSE::log::info("Dynamic Wards {} - any color for any ward: one set of meshes, colored in memory; no plugin of its own", ver);
-	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
+	// a refused listener means no moment ever comes: the log says so rather than the plugin idling without a word
+	if (const auto* messaging = SKSE::GetMessagingInterface(); !messaging || !messaging->RegisterListener(OnMessage)) {
+		try {
+			SKSE::log::critical("SKSE's messages could not be listened to: no ward is colored or lit this session");
+		} catch (...) {
+		}
+	}
 	if (auto* papyrus = SKSE::GetPapyrusInterface()) {
 		papyrus->Register(RegisterPapyrus);
 	}

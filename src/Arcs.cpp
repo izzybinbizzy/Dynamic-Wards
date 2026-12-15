@@ -150,7 +150,7 @@ namespace Plugin
 		ReticleArcsAPI::BarDefinition bar;
 		bar.id = "DynamicWardsStrength";
 		bar.name = "Ward strength";
-		bar.tooltip = "How much your ward can still take before it breaks.";
+		bar.tooltip = "How much the ward can still take before it breaks.";
 		bar.placement = "bottom";
 		bar.update = Update;
 		bar.preview = Preview;
