@@ -115,7 +115,7 @@ namespace Plugin
 			std::scoped_lock l{ gLock };
 			WriteSettingsText(gS, out);
 		}
-		const int cause = SettingsFile::Save(kPath, out.str(), gAbsent);
+		const int cause = SettingsFile::Save(kPath, out, gAbsent);
 		if (cause == EEXIST) {
 			gUnread = true;
 			gLoaded = false;
