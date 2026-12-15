@@ -112,41 +112,43 @@ namespace Plugin
 	float                     LightDim();  // what a dome / hit light's strength is multiplied by: opacity x brightness
 	// the casting art (the ward in the hands) and its light have their own slider and nothing else touches them: opacity and
 	// ward brightness affect only the wards themselves
-	int                          CastingGlow();  // the menu's Hand Brightness (ini key CastingGlow), kBrightnessMin-kBrightnessMax, percent (100 = as built)
-	void                         SetCastingGlow(int a_percent);
-	int                          DomeBoost();  // the menu's Dome color boost, 0-100 percent (0 = off): gold / yellow / green domes deepened
-	void                         SetDomeBoost(int a_percent);
-	float                        HandDim();  // what a hand light's strength (and the hand art's glow) is multiplied by: Hand Brightness alone
-	bool                         Dome360();
-	void                         SetDome360(bool a_on);
-	bool                         WardLightOn();
-	void                         SetWardLightOn(bool a_on);
-	bool                         ColoredLightsOn();
-	void                         SetColoredLightsOn(bool a_on);
-	Unlock                       UnlockRule();
-	void                         SetUnlockRule(Unlock a_rule);
-	std::string                  UnlockPerk();
-	void                         SetUnlockPerk(std::string a_perk);
-	bool                         CrusaderOn();
-	void                         SetCrusaderOn(bool a_on);
-	bool                         ShieldWardOn(std::size_t a_row);  // a kShieldRows row: off = the shield raises no ward at all
-	ShieldDome                   ShieldDomeOf(std::size_t a_row);  // a kShieldRows row: off, the normal dome or the 360 dome
-	bool                         Any360Wanted();                   // the Dome pick or any shield's pick asks for the 360 dome (the unlock matters)
-	void                         SetShieldDome(std::size_t a_row, ShieldDome a_dome);
-	bool                         AlwaysOnBar();  // Reticle Arcs' Ward strength bar also for an always-on ward that wears a dome
-	void                         SetAlwaysOnBar(bool a_on);
-	bool                         LeftAlone(std::string_view a_plugin);  // the menu's Other mods' wards list: that plugin's wards keep their own look
-	void                         SetLeftAlone(std::string_view a_plugin, bool a_on);
-	std::vector<std::string>     LeftAloneMods();
-	bool                         StrangeRunesLoaded();
-	std::size_t                  RunesLitRow(const RE::EffectSetting* a_effect);  // a ward left to Strange Runes or Vanilla whose Strange Runes light we replace: its rank, else kRows
-	void                         CheckArt(const char* a_why);                     // main thread: a ward whose art another mod swapped is dressed again, else the 360 unlock is re-read
-	bool                         QueueArtCheck(const char* a_why);                // CheckArt on the main thread, one queued at a time (a menu closing, her draw or cast); false when nothing could be queued
-	void                         NoteHerAction() noexcept;                        // any thread: her own draw or cast - a swapped ward may be answered again (WardMath.h SwapSendNow)
-	void                         NoteHandLetGo(std::int32_t a_hand) noexcept;     // any thread: her hand (0 left, 1 right) let its spell go - what it was owed is dropped
-	bool                         HandsOwed() noexcept;                            // any thread: a hand waits for its re-equip (a cast that held it)
-	std::optional<Color>         RowColor(std::size_t a_row);                     // what the row wears now; nothing = Vanilla
-	std::optional<Color>         SlotColor(std::size_t a_slot);                   // a row's (RowColor) or a look's own color; nothing = no art of ours
+	int                      CastingGlow();  // the menu's Hand Brightness (ini key CastingGlow), kBrightnessMin-kBrightnessMax, percent (100 = as built)
+	void                     SetCastingGlow(int a_percent);
+	int                      DomeBoost();  // the menu's Dome color boost, 0-100 percent (0 = off): gold / yellow / green domes deepened
+	void                     SetDomeBoost(int a_percent);
+	float                    HandDim();  // what a hand light's strength (and the hand art's glow) is multiplied by: Hand Brightness alone
+	bool                     Dome360();
+	void                     SetDome360(bool a_on);
+	bool                     WardLightOn();
+	void                     SetWardLightOn(bool a_on);
+	bool                     ColoredLightsOn();
+	void                     SetColoredLightsOn(bool a_on);
+	Unlock                   UnlockRule();
+	void                     SetUnlockRule(Unlock a_rule);
+	std::string              UnlockPerk();
+	void                     SetUnlockPerk(std::string a_perk);
+	bool                     CrusaderOn();
+	void                     SetCrusaderOn(bool a_on);
+	bool                     ShieldWardOn(std::size_t a_row);  // a kShieldRows row: off = the shield raises no ward at all
+	ShieldDome               ShieldDomeOf(std::size_t a_row);  // a kShieldRows row: off, the normal dome or the 360 dome
+	bool                     Any360Wanted();                   // the Dome pick or any shield's pick asks for the 360 dome (the unlock matters)
+	void                     SetShieldDome(std::size_t a_row, ShieldDome a_dome);
+	bool                     AlwaysOnBar();  // Reticle Arcs' Ward strength bar also for an always-on ward that wears a dome
+	void                     SetAlwaysOnBar(bool a_on);
+	bool                     LeftAlone(std::string_view a_plugin);  // the menu's Other mods' wards list: that plugin's wards keep their own look
+	void                     SetLeftAlone(std::string_view a_plugin, bool a_on);
+	std::vector<std::string> LeftAloneMods();
+	bool                     StrangeRunesLoaded();
+	std::size_t              RunesLitRow(const RE::EffectSetting* a_effect);  // a ward left to Strange Runes or Vanilla whose Strange Runes light we replace: its rank, else kRows
+	void                     CheckArt(const char* a_why);                     // main thread: a ward whose art another mod swapped is dressed again, else the 360 unlock is re-read
+	bool                     QueueArtCheck(const char* a_why);                // CheckArt on the main thread, one queued at a time (a menu closing, her draw or cast); false when nothing could be queued
+	void                     NoteHerAction() noexcept;                        // any thread: her own draw or cast - a swapped ward may be answered again (WardMath.h SwapSendNow)
+	void                     NoteHandLetGo(std::int32_t a_hand) noexcept;     // any thread: her hand (0 left, 1 right) let its spell go - what it was owed is dropped
+	bool                     HandsOwed() noexcept;                            // any thread: a hand waits for its re-equip (a cast that held it)
+	// a load or a new game: the hands the old game was owed are owed nothing
+	void                         ForgetOwedHands();
+	std::optional<Color>         RowColor(std::size_t a_row);    // what the row wears now; nothing = Vanilla
+	std::optional<Color>         SlotColor(std::size_t a_slot);  // a row's (RowColor) or a look's own color; nothing = no art of ours
 	LookPick                     LookOf(std::size_t a_look);
 	std::array<LookPick, kLooks> Looks();
 	void                         SetLook(std::size_t a_look, LookPick a_pick);

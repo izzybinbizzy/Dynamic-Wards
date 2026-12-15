@@ -730,8 +730,9 @@ namespace Plugin
 				// the equip uses it, and only its id is named after the equip
 				const auto id = call.spellId;
 				gOwnEquip = true;
+				// a listener's throw ends here: the hand is read below as after any refused equip, and gOwnEquip never stays set
 				if (!refill) {
-					EquipBySlot(equipManager, false, player, spell, static_cast<std::uint32_t>(hand));
+					Guarded("hand refresh unequip", [&]() { EquipBySlot(equipManager, false, player, spell, static_cast<std::uint32_t>(hand)); });
 				}
 				// a listener of the unequip that put something else in that hand meanwhile wins: it is newer than the spell this puts back
 				const auto* newer = player->GetEquippedObject(hand == 0);
@@ -743,7 +744,7 @@ namespace Plugin
 				}
 				const bool alive = RE::TESForm::LookupByID<RE::SpellItem>(id) == spell;
 				if (alive) {
-					EquipBySlot(equipManager, true, player, spell, static_cast<std::uint32_t>(hand));
+					Guarded("hand refresh equip", [&]() { EquipBySlot(equipManager, true, player, spell, static_cast<std::uint32_t>(hand)); });
 				}
 				gOwnEquip = false;
 				if (!alive) {
@@ -1276,22 +1277,23 @@ namespace Plugin
 			const std::array<std::pair<std::int32_t, RE::SpellItem*>, 2>& a_who)
 		{
 			const auto outcome = [&](std::size_t a_i) { return a_i < a_sent.size() ? a_sent[a_i] : Sent::kNotRun; };
-			const auto who = a_who;
-			for (std::size_t i = 0; i < a_hands.size(); ++i) {
-				const auto& call = a_hands[i];
-				const auto  o = outcome(i);
+			// every finished hand leaves the lists first (no allocation), so an answer that cannot be kept leaves no hand owed twice
+			for (std::size_t i = 0; i < a_hands.size() && i < a_who.size(); ++i) {
+				const auto o = outcome(i);
 				if (o == Sent::kCasting || o == Sent::kNotRun || o == Sent::kEmptied) {
 					continue;
 				}
-				const auto [hand, spell] = i < who.size() ? who[i] : std::pair<std::int32_t, RE::SpellItem*>{ call.hand, call.spell };
-				const auto same = [hand, spell](const HandCall& a_c) { return a_c.hand == hand && a_c.spell == spell; };
+				const auto same = [&who = a_who[i]](const HandCall& a_c) { return a_c.hand == who.first && a_c.spell == who.second; };
 				std::erase_if(gSwapDeferred, same);
-				if (o != Sent::kDone) {
-					continue;
+				if (o == Sent::kDone) {
+					std::erase_if(gOwedHands, same);
 				}
-				std::erase_if(gOwedHands, same);
-				for (const auto* e : call.answers) {
-					gSwapSent.insert_or_assign(e, a_action);
+			}
+			for (std::size_t i = 0; i < a_hands.size(); ++i) {
+				if (outcome(i) == Sent::kDone) {
+					for (const auto* e : a_hands[i].answers) {
+						gSwapSent.insert_or_assign(e, a_action);
+					}
 				}
 			}
 		}
@@ -1313,7 +1315,8 @@ namespace Plugin
 			};
 			bool hopped = false;
 			try {
-				if (auto* tasks = SKSE::GetTaskInterface()) {
+				// SKSE drops a UI task without a word while the game has no UI queue
+				if (auto* tasks = RE::UIMessageQueue::GetSingleton() ? SKSE::GetTaskInterface() : nullptr) {
 					tasks->AddUITask([retry]() { Guarded("emptied hand retry", retry); });
 					hopped = true;
 				}
@@ -1379,6 +1382,15 @@ namespace Plugin
 		if ((a_hand == 0 || a_hand == 1) && !gOwnEquip.load(std::memory_order_relaxed)) {
 			gHandLetGo[static_cast<std::size_t>(a_hand)].fetch_add(1, std::memory_order_relaxed);
 		}
+	}
+
+	void ForgetOwedHands()
+	{
+		std::scoped_lock l{ gLock };
+		gSwapDeferred.clear();
+		gOwedHands.clear();
+		gSwapSent.clear();
+		ArmOwed();
 	}
 
 	bool HandsOwed() noexcept
@@ -1591,26 +1603,34 @@ namespace Plugin
 		// a hand in the middle of a cast: a re-equip would end the cast, so it waits for the next art check that finds it free (gSwapDeferred)
 		[[nodiscard]] bool HandCasting(std::int32_t a_hand)
 		{
-			auto* player = RE::PlayerCharacter::GetSingleton();
-			auto* caster = player ? player->GetActorRuntimeData().magicCasters[a_hand] : nullptr;
-			if (!caster || !caster->currentSpell) {
-				return false;
-			}
 			// a cast from its start to its hold: the start states (CommonLib's kUnk01 Start, kUnk02 StartCharge, kUnk04 PreStart) come first
 			// in a raise, and the art check runs on her cast's own event, often while the caster is in one of them; the end states (kUnk07,
 			// the interrupt ones kUnk08 / kUnk09) are a cast already over
-			using S = RE::MagicCaster::State;
-			switch (caster->state.get()) {
-			case S::kUnk01:
-			case S::kUnk02:
-			case S::kReady:
-			case S::kUnk04:
-			case S::kCharging:
-			case S::kCasting:
-				return true;
-			default:
+			const auto casting = [](const RE::ActorMagicCaster* a_caster) {
+				using S = RE::MagicCaster::State;
+				if (!a_caster || !a_caster->currentSpell) {
+					return false;
+				}
+				switch (a_caster->state.get()) {
+				case S::kUnk01:
+				case S::kUnk02:
+				case S::kReady:
+				case S::kUnk04:
+				case S::kCharging:
+				case S::kCasting:
+					return true;
+				default:
+					return false;
+				}
+			};
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!player || (a_hand != 0 && a_hand != 1)) {
 				return false;
 			}
+			const auto* mine = player->GetActorRuntimeData().magicCasters[a_hand];
+			const auto* other = player->GetActorRuntimeData().magicCasters[1 - a_hand];
+			// a dual cast is one cast of both hands, whichever caster carries it: a re-equip of either would end it
+			return casting(mine) || (casting(other) && (other->GetIsDualCasting() || (mine && mine->GetIsDualCasting())));
 		}
 
 		// a ward already in the hand takes its new art now, not at the next equip: the casting art a background apply swapped is
@@ -1638,8 +1658,9 @@ namespace Plugin
 					}
 				}
 				// a waiting hand whose cast is over rides in this apply too (its swap answers kept); one still casting keeps waiting
+				// (so does an emptied hand whose refill waits for the later drain, QueueRefill)
 				for (const auto& waiting : gSwapDeferred) {
-					if (holds(waiting)) {
+					if (!waiting.wait && holds(waiting)) {
 						AddCall(calls, waiting);
 					}
 				}

@@ -265,6 +265,8 @@ namespace
 			OnDataLoaded();
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
+			// a refill still queued from the old game must never put its spell into the loaded game's hand
+			ForgetOwedHands();
 			// the old world still stands: every body, node and light of it we hold is let go now, not after the new one loaded
 			DropLightsForLoad(true);
 			break;
@@ -275,6 +277,7 @@ namespace
 			WakeLights();
 			break;
 		case SKSE::MessagingInterface::kNewGame:
+			ForgetOwedHands();
 			DropLightsForLoad(false);
 			FrameCost::Reset();
 			ApplyAll(kWhyNewGame);
