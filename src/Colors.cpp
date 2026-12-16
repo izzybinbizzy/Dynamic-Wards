@@ -103,6 +103,9 @@ namespace Plugin
 				std::vector<float> grey;
 				// a glow track's Bezier keys: each key's two slopes as the neutral model has them (empty for other key types)
 				std::vector<std::array<float, 2>> slopes{};
+				// a colour track's smooth keys: each key's slopes and curve terms as the neutral model has them (WardMath.h CurveOf; empty
+				// for other key types)
+				std::vector<std::array<float, 4>> curve{};
 			};
 			std::vector<Track> tracks{};
 			float              full = 0.0f;  // the brightest key of its tracks
@@ -124,6 +127,7 @@ namespace Plugin
 			std::size_t               tracks = 0;
 			std::size_t               pinned = 0;      // a palette block's colour tracks written as its own coordinate
 			std::size_t               untinted = 0;    // a named colour track whose keys could not be read: left as the mesh has it
+			std::size_t               curved = 0;      // colour tracks that curve between their keys (the 360 dome's rise and fall)
 			std::size_t               glow = 0;        // glow strength tracks written per look (the raise's flare among them)
 			std::size_t               glowUnread = 0;  // a glow strength track whose keys could not be read: left as the mesh has it
 			bool                      hand = false;    // the casting art (wardinhandfx): the casting glow slider, never opacity or ward brightness
@@ -414,6 +418,27 @@ namespace Plugin
 			return *reinterpret_cast<RE::NiPoint3*>(at);
 		}
 
+		// a smooth colour key whole; nullptr for another key type
+		using ColourKey = SmoothKey<RE::NiPoint3>;
+		static_assert(sizeof(ColourKey) == 0x40);
+		ColourKey* SmoothOf(RE::NiKeyBasedInterpolator* a_keys, std::uint32_t a_index)
+		{
+			if (a_keys->GetKeyType(0) != RE::NiKeyBasedInterpolator::KeyType::kBez || a_keys->GetKeyStride(0) != sizeof(ColourKey)) {
+				return nullptr;
+			}
+			return reinterpret_cast<ColourKey*>(static_cast<std::byte*>(a_keys->GetKeyArray(0)) + static_cast<std::size_t>(a_index) * sizeof(ColourKey));
+		}
+
+		// keys that all hold one value: nothing between them either
+		void FlattenKeys(RE::NiKeyBasedInterpolator* a_keys)
+		{
+			for (std::uint32_t n = 0; n < a_keys->GetKeyCount(0); ++n) {
+				if (auto* smooth = SmoothOf(a_keys, n)) {
+					TintCurve(*smooth, {}, RE::NiPoint3{}, 0.0f, 0.0f);
+				}
+			}
+		}
+
 		RE::NiKeyBasedInterpolator* FloatKeys(RE::NiInterpolator* a_interp)
 		{
 			auto* k = netimmerse_cast<RE::NiKeyBasedInterpolator*>(a_interp);
@@ -500,6 +525,7 @@ namespace Plugin
 						// every key the block's own row coordinate: the controller stays and writes what the block was loaded with
 						const RE::NiPoint3 base{ blk->base.red, blk->base.green, blk->base.blue };
 						(void)PinKeys(keys->GetKeyCount(0), keys->GetKeyCount(0), [&](std::uint32_t a_n) -> RE::NiPoint3& { return KeyValue(keys, a_n); }, base);
+						FlattenKeys(keys);
 						blk->pinnedTracks.push_back({ s, i, std::vector<float>(keys->GetKeyCount(0), 0.0f) });
 						if (blk->vapourOne) {
 							blk->vapourTracks.push_back({ s, i, std::vector<float>(keys->GetKeyCount(0), 1.0f) });
@@ -512,7 +538,11 @@ namespace Plugin
 						const auto& v = KeyValue(keys, n);
 						t.grey.push_back((std::max)({ v.x, v.y, v.z }));
 						blk->full = (std::max)(blk->full, t.grey.back());
+						if (const auto* smooth = SmoothOf(keys, n)) {
+							t.curve.push_back(CurveOf(*smooth));
+						}
 					}
+					a_m.curved += std::ranges::any_of(t.curve, [](const auto& a_c) { return a_c != std::array<float, 4>{}; }) ? 1 : 0;
 					blk->tracks.push_back(std::move(t));
 				}
 			}
@@ -582,6 +612,7 @@ namespace Plugin
 						// keys that are all dark: every key at the block's own glow, the static color the copy is painted with
 						for (auto& t : blk.tracks) {
 							std::ranges::fill(t.grey, 1.0f);
+							std::ranges::fill(t.curve, std::array<float, 4>{});
 						}
 						blk.full = 1.0f;
 					}
@@ -816,6 +847,9 @@ namespace Plugin
 					for (std::uint32_t n = 0; keys && keys->GetKeyCount(0) == t.grey.size() && n < t.grey.size(); ++n) {
 						KeyValue(keys, n) = vapour;
 					}
+					if (keys && keys->GetKeyCount(0) == t.grey.size()) {
+						FlattenKeys(keys);
+					}
 				}
 				// the glow strength keys: the controller writes them over the material's glow every frame, so each takes the look's factor
 				// and never rises above the block's own strength (the raise's x3 flare pushed the ward's color into white)
@@ -853,6 +887,9 @@ namespace Plugin
 					}
 					for (std::uint32_t n = 0; n < t.grey.size(); ++n) {
 						KeyValue(keys, n) = *hue * TrackKey(t.grey[n], blk.full, level);
+						if (auto* smooth = n < t.curve.size() ? SmoothOf(keys, n) : nullptr) {
+							TintCurve(*smooth, t.curve[n], *hue, blk.full, level);
+						}
 					}
 				}
 			}
@@ -893,8 +930,8 @@ namespace Plugin
 					}
 					const auto& item = seq->interpArray[t.item];
 					auto*       keys = item.interpCtlr && item.interpCtlr->target == a_props[b] ? ColourKeys(item.interpolator.get()) : nullptr;
-					if (keys) {
-						(void)PinKeys(keys->GetKeyCount(0), t.grey.size(), [&](std::uint32_t a_n) -> RE::NiPoint3& { return KeyValue(keys, a_n); }, base);
+					if (keys && PinKeys(keys->GetKeyCount(0), t.grey.size(), [&](std::uint32_t a_n) -> RE::NiPoint3& { return KeyValue(keys, a_n); }, base)) {
+						FlattenKeys(keys);
 					}
 				}
 			}
@@ -1291,11 +1328,12 @@ namespace Plugin
 		auto             rows = nlohmann::json::object();
 		for (std::size_t i = 0; i < kSlots; ++i) {
 			const auto& r = gRows[i];
-			std::size_t blocks = 0, off = 0, fills = 0, tracks = 0, pinned = 0, untinted = 0, glow = 0, glowUnread = 0;
+			std::size_t blocks = 0, off = 0, fills = 0, tracks = 0, curved = 0, pinned = 0, untinted = 0, glow = 0, glowUnread = 0;
 			for (const auto& m : r.masters) {
 				blocks += m.blocks.size();
 				off += m.controllersOff;
 				tracks += m.tracks;
+				curved += m.curved;
 				pinned += m.pinned;
 				untinted += m.untinted;
 				glow += m.glow;
@@ -1308,7 +1346,7 @@ namespace Plugin
 					{ "applied", p.applied == 0xFFFFFFFF ? std::string() : HexColor(p.applied) } });
 			}
 			rows[std::string(SlotToken(i))] = { { "models", r.models.size() }, { "masters", r.masters.size() }, { "blocks", blocks }, { "fills", fills },
-				{ "colourControllersOff", off }, { "colourTracks", tracks }, { "paletteTracksPinned", pinned }, { "colourTracksUntinted", untinted }, { "glowTracks", glow }, { "glowTracksUnread", glowUnread }, { "applied", r.applied.c == 0xFFFFFFFF ? std::string() : HexColor(r.applied.c) },
+				{ "colourControllersOff", off }, { "colourTracks", tracks }, { "colourTracksCurved", curved }, { "paletteTracksPinned", pinned }, { "colourTracksUntinted", untinted }, { "glowTracks", glow }, { "glowTracksUnread", glowUnread }, { "applied", r.applied.c == 0xFFFFFFFF ? std::string() : HexColor(r.applied.c) },
 				{ "palettes", std::move(pals) } };
 		}
 		std::size_t shared = 0;

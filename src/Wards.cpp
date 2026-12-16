@@ -576,6 +576,7 @@ namespace Plugin
 			RE::FormID                            spellId{ 0 };      // the spell looked up again before an empty hand's equip uses it
 			std::uint8_t                          tries{ 0 };        // refused equips of ours that left this hand empty in a row
 			bool                                  wait{ false };     // its refill waits for QueueRefill's later drain
+			std::uint32_t                         triedAt{ 0 };      // her action count (gHerActions) at its last refused equip
 		};
 
 		// each hand's count of spells she let go (DeselectSpellImpl, Others.cpp; our own re-equip's not counted): an owed call made
@@ -1191,6 +1192,7 @@ namespace Plugin
 				MergeEffects(it->answers, a_call.answers);
 				it->restore = it->restore || a_call.restore;
 				it->tries = (std::max)(it->tries, a_call.tries);
+				it->triedAt = (std::max)(it->triedAt, a_call.triedAt);
 				it->wait = it->wait || a_call.wait;
 			}
 		}
@@ -1256,8 +1258,9 @@ namespace Plugin
 				} else if (o == Sent::kEmptied) {
 					auto& back = a_hands[i];
 					back.restore = true;
-					back.tries = static_cast<std::uint8_t>(back.tries + 1);
+					back.tries = static_cast<std::uint8_t>((std::min)(back.tries + 1, kEmptiedTries + 1));  // held there, never round to 0
 					back.wait = back.tries <= kEmptiedTries;
+					back.triedAt = a_action;
 					refill = refill || back.wait;
 					Defer(std::move(back));
 				}
@@ -1342,7 +1345,9 @@ namespace Plugin
 				// the free hands are sent as copies: each waiting entry stays until AfterSend has its outcome
 				now.reserve(gSwapDeferred.size());
 				for (const auto& call : gSwapDeferred) {
-					if (!call.wait && StillOwed(player, call) && !HandCasting(call.hand)) {
+					// past its tries a hand waits for an action of hers, not for the next art check of anyone's
+					const bool spent = call.tries > kEmptiedTries && call.triedAt == gHerActions.load();
+					if (!call.wait && !spent && StillOwed(player, call) && !HandCasting(call.hand)) {
 						now.push_back(call);
 					}
 				}
@@ -1749,6 +1754,10 @@ namespace Plugin
 				gSwapSent.clear();
 				if (a_why == kWhyLoadingScreen) {
 					std::erase_if(gSwapDeferred, [](const HandCall& a_c) { return !a_c.restore; });
+					// what refused it may have ended with the place she left: its tries start over
+					for (auto& call : gSwapDeferred) {
+						call.tries = 0;
+					}
 				} else {
 					gSwapDeferred.clear();
 				}

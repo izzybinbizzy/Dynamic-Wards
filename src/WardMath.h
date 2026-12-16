@@ -519,6 +519,43 @@ namespace Plugin
 		return a_full > 0.0f ? a_level * a_grey / a_full : 0.0f;
 	}
 
+	// a smooth (Bezier) colour key as the game keeps it in memory, 0x40 bytes: its time, its value, its two slopes and the two terms the
+	// game works out of the keys once, when the mesh loads. Between two keys it draws value + t * (out + t * (a + t * b)) of the first
+	// one alone (1.6.1170 0x140DC9E10), so a key whose value alone is written still plays the mesh's own color up to the next key
+	template <class V>
+	struct SmoothKey
+	{
+		float time = 0.0f;
+		V     value{};
+		V     in{}, out{}, a{}, b{};
+	};
+
+	// the part of a colour that stands for its brightness: the component farthest from 0, with its sign (a neutral mesh's three are equal)
+	[[nodiscard]] constexpr float Loudest(float a_x, float a_y, float a_z) noexcept
+	{
+		const auto  size = [](float a_v) { return a_v < 0.0f ? -a_v : a_v; };
+		const float xy = size(a_x) >= size(a_y) ? a_x : a_y;
+		return size(xy) >= size(a_z) ? xy : a_z;
+	}
+
+	// a smooth key's slopes and curve terms as the neutral mesh has them: in, out, a, b
+	template <class V>
+	[[nodiscard]] constexpr std::array<float, 4> CurveOf(const SmoothKey<V>& a_key) noexcept
+	{
+		return { Loudest(a_key.in.x, a_key.in.y, a_key.in.z), Loudest(a_key.out.x, a_key.out.y, a_key.out.z),
+			Loudest(a_key.a.x, a_key.a.y, a_key.a.z), Loudest(a_key.b.x, a_key.b.y, a_key.b.z) };
+	}
+
+	// ... written in a colour, each scaled as the key's value is (TrackKey), so the whole stretch between two keys wears it
+	template <class V>
+	constexpr void TintCurve(SmoothKey<V>& a_key, const std::array<float, 4>& a_curve, const V& a_hue, float a_full, float a_level) noexcept
+	{
+		a_key.in = a_hue * TrackKey(a_curve[0], a_full, a_level);
+		a_key.out = a_hue * TrackKey(a_curve[1], a_full, a_level);
+		a_key.a = a_hue * TrackKey(a_curve[2], a_full, a_level);
+		a_key.b = a_hue * TrackKey(a_curve[3], a_full, a_level);
+	}
+
 	// a block's glow strength key (its Emissive Multiple track) in a look: the key as the mesh has it, times the look's factor (the
 	// brightness slider, and on a dome the opacity of a block with no alpha of its own), never above the block's own glow strength
 	// a_cap. The hand's ward panel rests at 1 on strength 1, and its start's flare (x3) pushed the ward's color past full into white;

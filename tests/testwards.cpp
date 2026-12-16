@@ -651,6 +651,41 @@ namespace
 		// a plain block's colour key: the brightest key at the block's own glow, the fades scaled down from it, nothing without keys
 		CHECK(TrackKey(1.0f, 1.0f, 0.6f) == 0.6f && std::fabs(TrackKey(0.5f, 1.0f, 0.6f) - 0.3f) < 1e-6f);
 		CHECK(TrackKey(0.0f, 1.0f, 0.6f) == 0.0f && TrackKey(1.0f, 0.0f, 0.6f) == 0.0f);
+		// a smooth colour key: the 360 dome's rise, black to white over its first stretch, drawn as the game draws it - in the ward's blue
+		// all the way, where a key written by its value alone plays the mesh's white up to the next key
+		{
+			struct Rgb
+			{
+				float x = 0.0f, y = 0.0f, z = 0.0f;
+				Rgb   operator*(float a_k) const { return { x * a_k, y * a_k, z * a_k }; }
+				bool  operator==(const Rgb&) const = default;
+			};
+			const auto draw = [](const SmoothKey<Rgb>& a_key, float a_t) {
+				const auto one = [a_t](float a_v, float a_out, float a_a, float a_b) { return a_v + a_t * (a_out + a_t * (a_a + a_t * a_b)); };
+				return Rgb{ one(a_key.value.x, a_key.out.x, a_key.a.x, a_key.b.x), one(a_key.value.y, a_key.out.y, a_key.a.y, a_key.b.y),
+					one(a_key.value.z, a_key.out.z, a_key.a.z, a_key.b.z) };
+			};
+			const Rgb            blue{ 0.14f, 0.41f, 1.0f };
+			const Rgb            three{ 3.0f, 3.0f, 3.0f }, minusTwo{ -2.0f, -2.0f, -2.0f };  // the game's terms for 0 to 1 with level slopes
+			const SmoothKey<Rgb> made{ .time = 0.0f, .value = {}, .in = {}, .out = {}, .a = three, .b = minusTwo };
+			CHECK(std::fabs(draw(made, 0.5f).x - 0.5f) < 1e-6f && std::fabs(draw(made, 1.0f).x - 1.0f) < 1e-6f);
+			const auto curve = CurveOf(made);
+			CHECK((curve == std::array<float, 4>{ 0.0f, 0.0f, 3.0f, -2.0f }));
+			auto valueOnly = made;
+			valueOnly.value = blue * TrackKey(0.0f, 1.0f, 0.6f);
+			const auto white = draw(valueOnly, 0.9f);
+			CHECK(white.x > 0.9f && white.x == white.z);  // the fault: white just before the next key
+			auto whole = valueOnly;
+			TintCurve(whole, curve, blue, 1.0f, 0.6f);
+			for (const float t : { 0.1f, 0.5f, 0.9f, 1.0f }) {
+				const auto  c = draw(whole, t);
+				const float want = draw(made, t).x * 0.6f;
+				CHECK(std::fabs(c.z - want) < 1e-5f && std::fabs(c.x - want * 0.14f) < 1e-5f && std::fabs(c.y - want * 0.41f) < 1e-5f);
+			}
+			TintCurve(whole, {}, Rgb{}, 0.0f, 0.0f);  // keys that all hold one value: flat
+			CHECK(draw(whole, 0.7f) == whole.value);
+			CHECK(Loudest(0.2f, -0.9f, 0.5f) == -0.9f && Loudest(1.0f, 1.0f, 1.0f) == 1.0f && Loudest(0.0f, 0.0f, -2.0f) == -2.0f);
+		}
 		// a glow strength key: rests at the look's glow, the raise's x3 flare held to it, a fade below it kept, nothing below 0 or for a NaN
 		CHECK(GlowKey(1.0f, 1.0f, 0.6f) == 0.6f && GlowKey(3.0f, 1.0f, 0.6f) == 0.6f && GlowKey(1.519f, 1.0f, 1.4f) == 1.4f);
 		CHECK(std::fabs(GlowKey(0.5f, 1.0f, 0.6f) - 0.3f) < 1e-6f && GlowKey(0.0f, 1.0f, 0.6f) == 0.0f && GlowKey(-2.0f, 1.0f, 0.6f) == 0.0f);
