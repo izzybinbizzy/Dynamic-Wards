@@ -27,8 +27,8 @@
 //   tests\testwards.cpp the off-game tests of WardMath.h and SettingsText.h, built and run by every
 //                      SE build of the plugin
 
+#include "EngineFixesCheck.h"
 #include "Plugin.h"
-#include "FloorLightFix.h"
 #include "Po3Tweaks.h"
 #include "RuntimeGuard.h"
 #include "Translation.h"
@@ -98,6 +98,7 @@ namespace
 			if ((hands || type == T::kSpellCast || type == T::kSpellFire) && a_event->actor) {
 				NoteHands(a_event->actor->GetFormID());
 				if ((type == T::kBeginDraw || type == T::kSpellCast) && a_event->actor->IsPlayerRef()) {
+					NoteHerAction();
 					Guarded("her action", []() { (void)QueueArtCheck("as she drew or cast"); });
 				}
 			}
@@ -252,6 +253,7 @@ namespace
 	{
 		switch (a_msg->type) {
 		case SKSE::MessagingInterface::kPostLoad:
+			EngineFixesCheck::Judge("Dynamic Wards");
 			InstallOthers();
 			InstallAnimationHook();
 			InstallBodyWatch();
@@ -263,6 +265,8 @@ namespace
 			OnDataLoaded();
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
+			// a refill still queued from the old game must never put its spell into the loaded game's hand
+			ForgetOwedHands();
 			// the old world still stands: every body, node and light of it we hold is let go now, not after the new one loaded
 			DropLightsForLoad(true);
 			break;
@@ -273,6 +277,7 @@ namespace
 			WakeLights();
 			break;
 		case SKSE::MessagingInterface::kNewGame:
+			ForgetOwedHands();
 			DropLightsForLoad(false);
 			FrameCost::Reset();
 			ApplyAll(kWhyNewGame);
@@ -303,25 +308,26 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	// (34185 +0x407 is AE's alone), never VR
 	constexpr std::size_t kReLightBytes = 3 * 14;
 	constexpr std::size_t kReLightBytesSE = 2 * 14;
-	// the shared Floor Light Fix writes the per-light pass and the queue drain on AE (2 x 14), the drain alone on 1.5.97, none on VR
-	constexpr std::size_t kFloorBytes = FloorLightFix::kTrampolineBytes;
-	constexpr std::size_t kFloorBytesSE = FloorLightFix::kTrampolineBytesSE;
 	const bool            ae1170 = !REL::Module::IsVR() && REL::Module::get().version() == REL::Version{ 1, 6, 1170, 0 };
 	info.trampoline = true;
-	info.trampolineSize = ae1170 ? kHandArtBytes + kLightTaskBytes + kReLightBytes + kFloorBytes : REL::Module::IsVR() ? kHandArtBytes :
-	                                                                                           REL::Module::IsAE()     ? kHandArtBytes + kReLightBytes + kFloorBytes :
-	                                                                                                                     kHandArtBytes + kReLightBytesSE + kFloorBytesSE;
+	info.trampolineSize = ae1170 ? kHandArtBytes + kLightTaskBytes + kReLightBytes : REL::Module::IsVR() ? kHandArtBytes :
+	                                                                             REL::Module::IsAE()     ? kHandArtBytes + kReLightBytes :
+	                                                                                                       kHandArtBytes + kReLightBytesSE;
 	SKSE::Init(a_skse, info);
 	if (!RuntimeGuard::RightGame("Dynamic Wards", "Dynamic Wards", "Dynamic Wards - VR")) {
 		return true;
 	}
-	// any light the scene erases stays on the floors it lit while anything holds it, a ward's too: the shared fix clears it first
-	FloorLightFix::Install();
 	// the version the DLL declares (xmake.lua set_version), never a typed number - 3.1's log still said "3.0"
 	const auto* decl = SKSE::PluginDeclaration::GetSingleton();
 	const auto  ver = decl ? std::format("{}.{}", decl->GetVersion().major(), decl->GetVersion().minor()) : std::string("?");
 	SKSE::log::info("Dynamic Wards {} - any color for any ward: one set of meshes, colored in memory; no plugin of its own", ver);
-	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
+	// a refused listener means no moment ever comes: the log says so rather than the plugin idling without a word
+	if (const auto* messaging = SKSE::GetMessagingInterface(); !messaging || !messaging->RegisterListener(OnMessage)) {
+		try {
+			SKSE::log::critical("SKSE's messages could not be listened to: no ward is colored or lit this session");
+		} catch (...) {
+		}
+	}
 	if (auto* papyrus = SKSE::GetPapyrusInterface()) {
 		papyrus->Register(RegisterPapyrus);
 	}

@@ -17,6 +17,7 @@ namespace Plugin
 		std::mutex       gLock;
 		SettingsValues   gS;                         // under gLock
 		std::atomic_bool gLoaded{ false };           // nothing is saved before the file was read whole: a save would write the defaults over it
+		std::atomic_bool gAbsent{ false };           // this session's read found no file (a first start)
 		std::atomic_bool gUnread{ false };           // the file is there and was not read whole: the menu says so
 		std::atomic_bool gDamaged{ false };          // held unread only for a few letters that are not UTF-8: its values are used
 		std::atomic_bool gAdvancedUnread{ false };   // set once, after gUnreadFiles: an Advanced Settings file was not read whole
@@ -51,7 +52,7 @@ namespace Plugin
 		}
 		gTuning = TuningOf(r.values);
 		SKSE::log::info("advanced settings: {} value(s) of {} read in {}{}", r.read, kAdvancedKnobs.size(), folder.string(),
-			wrote ? "; the file was missing a value and was written whole" : "");
+			wrote ? "; there was no file, so one was written at the defaults" : "");
 		SKSE::log::info("advanced settings: {}", AdvancedSettings::Changed(kAdvancedKnobs, r.values));
 	}
 
@@ -65,10 +66,11 @@ namespace Plugin
 				file.Damaged() ? "its values are used" : "the defaults are used");
 		}
 		gUnread = file.Unreadable();
+		gAbsent = file.state == SettingsFile::State::kAbsent;
 		gDamaged = file.Damaged();
-		std::istringstream in(file.text);
-		std::scoped_lock   l{ gLock };
-		const auto         read = ReadSettingsText(in, gS);
+		auto             in = SettingsFile::Lines(file.text);
+		std::scoped_lock l{ gLock };
+		const auto       read = ReadSettingsText(in, gS);
 		gLoaded = !file.Unreadable();
 		SKSE::log::info(
 			"settings: ladder {} ({} stages{}), opacity {}%, transparency {}%, brightness {}%, hand brightness {}%, dome color boost {}%, dome {}, ward light {}, colored lights {}, 360 unlock rule {}{}, "
@@ -84,14 +86,23 @@ namespace Plugin
 
 	bool SettingsDamaged() noexcept { return gDamaged.load(std::memory_order_relaxed); }
 
-	std::string AdvancedUnread() { return gAdvancedUnread.load(std::memory_order_acquire) ? gUnreadFiles : std::string{}; }
-	bool        AdvancedDamaged() noexcept { return gAdvancedDamaged.load(std::memory_order_acquire); }
+	std::string AdvancedUnread()
+	{
+		if (!gAdvancedUnread.load(std::memory_order_acquire)) {
+			return {};
+		}
+		// a failed read that could store no file name (no memory then) still names the Advanced Settings, so the menu keeps its warning
+		return gUnreadFiles.empty() ? std::string(kAdvancedTitle) + " - Advanced Settings" : gUnreadFiles;
+	}
+	bool AdvancedDamaged() noexcept { return gAdvancedDamaged.load(std::memory_order_acquire); }
 
 	// Any thread (the menu queues it onto the main thread; DevBench saves on its own). Written beside the file and moved over
 	// it, as RELight - Spell Addon and Illuminated save theirs: a crash or a full disk mid-write leaves the old file, never half
 	// of one. One save at a time, and each takes its snapshot inside that turn, so the last file written holds the newest settings
 	void SaveSettings()
 	{
+		static std::mutex writing;
+		std::scoped_lock  w{ writing };  // before the look: the save ahead of this one may have just found the file unread
 		if (!gLoaded) {
 			static std::atomic_bool told{ false };
 			if (!told.exchange(true)) {
@@ -99,23 +110,18 @@ namespace Plugin
 			}
 			return;
 		}
-		static std::mutex  writing;
-		std::scoped_lock   w{ writing };
 		std::ostringstream out;
 		{
 			std::scoped_lock l{ gLock };
 			WriteSettingsText(gS, out);
 		}
-		const std::string tmp = std::string(kPath) + ".tmp";
-		std::error_code   ec;
-		if (const int cause = SettingsFile::WriteText(tmp, out.str(), true); cause != 0) {
+		const int cause = SettingsFile::Save(kPath, out, gAbsent);
+		if (cause == EEXIST) {
+			gUnread = true;
+			gLoaded = false;
+			SKSE::log::warn("settings: {} was made after the game started and was never read - it is left as it is, nothing is saved this session", kPath);
+		} else if (cause != 0) {
 			SKSE::log::warn("settings: {} could not be written ({})", kPath, SettingsFile::Cause(cause));
-			std::filesystem::remove(tmp, ec);
-			return;
-		}
-		if (std::filesystem::rename(tmp, kPath, ec); ec) {
-			SKSE::log::warn("settings: {} could not be replaced ({})", kPath, ec.message());
-			std::filesystem::remove(tmp, ec);  // nothing left behind when the move failed
 		}
 	}
 

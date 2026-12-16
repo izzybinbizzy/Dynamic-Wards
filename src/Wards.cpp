@@ -5,6 +5,7 @@
 #include "Plugin.h"
 
 #include <nlohmann/json.hpp>
+#include <new>
 
 namespace Plugin
 {
@@ -558,44 +559,29 @@ namespace Plugin
 		// the art sits on the magic effect and the game attaches it to the hand when the spell is equipped. Measured
 		// (devbench): Actor.UnequipSpell + EquipSpell on one hand changed that hand to the new color while the other kept
 		// the old; the caster's own Deselect/Select did nothing. So each hand holding a dressed ward is re-equipped through
-		// those two Papyrus natives, the equip after the unequip has returned.
-		struct AfterCall : RE::BSScript::IStackCallbackFunctor
-		{
-			std::function<void()> next;
-			explicit AfterCall(std::function<void()> a_next) : next(std::move(a_next)) {}
-			void operator()(RE::BSScript::Variable) override
-			{
-				// called by the Papyrus machine when the call has returned: nothing thrown may leave into it
-				Guarded("hand refresh", [this]() {
-					if (next) {
-						next();
-					}
-				});
-			}
-			void SetObject(const RE::BSTSmartPointer<RE::BSScript::Object>&) override {}
-		};
-
-		bool CallOnPlayer(const char* a_fn, RE::SpellItem* a_spell, std::int32_t a_hand, std::function<void()> a_then)
-		{
-			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
-			auto* player = RE::PlayerCharacter::GetSingleton();
-			auto* policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			if (!policy || !player) {
-				return false;
-			}
-			const auto                                               handle = policy->GetHandleForObject(RE::FormType::ActorCharacter, player);
-			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> done = RE::make_smart<AfterCall>(std::move(a_then));
-			return vm->DispatchMethodCall(handle, "Actor", a_fn, RE::MakeFunctionArguments(std::move(a_spell), std::move(a_hand)), done);
-		}
+		// the game's calls those two Papyrus natives jump to.
 
 		// Only a hand whose effect's casting art was swapped is re-equipped (a_castChanged - a row turned Vanilla or left to
 		// another mod): each re-equip restarts the hand's casting art. A new color or Hand Brightness needs none - the copy in the hand is
 		// repainted where it is (Colors.cpp ApplyColors). gLock held; SendHands makes the calls once it is released.
 		struct HandCall
 		{
-			RE::SpellItem* spell;
-			std::int32_t   hand;  // Papyrus: 0 left, 1 right
+			RE::SpellItem*                        spell{ nullptr };
+			std::int32_t                          hand{ 0 };  // 0 left, 1 right
+			std::vector<const RE::EffectSetting*> changed;    // its effects whose casting art moved
+			// the effects its re-equip answers as a swap (gSwapSent once it is done); a menu or devbench refresh answers none
+			std::vector<const RE::EffectSetting*> answers;
+			std::uint32_t                         letGo{ 0 };        // the hand's let-go count when the call was made (gHandLetGo)
+			bool                                  restore{ false };  // a refused equip left the hand empty: the next send equips it only
+			RE::FormID                            spellId{ 0 };      // the spell looked up again before an empty hand's equip uses it
+			std::uint8_t                          tries{ 0 };        // refused equips of ours that left this hand empty in a row
+			bool                                  wait{ false };     // its refill waits for QueueRefill's later drain
+			std::uint32_t                         triedAt{ 0 };      // her action count (gHerActions) at its last refused equip
 		};
+
+		// each hand's count of spells she let go (DeselectSpellImpl, Others.cpp; our own re-equip's not counted): an owed call made
+		// before her hand let its spell go is owed nothing - equipping it again copied its art afresh
+		std::array<std::atomic<std::uint32_t>, 2> gHandLetGo{};
 
 		std::vector<HandCall> HandsToRefresh(const std::unordered_set<const RE::EffectSetting*>& a_castChanged)
 		{
@@ -603,24 +589,178 @@ namespace Plugin
 			if (!player || !player->Get3D()) {
 				return {};
 			}
-			const auto            changed = [&](const RE::Effect* e) { return e && e->baseEffect && a_castChanged.contains(e->baseEffect); };
 			std::vector<HandCall> out;
 			for (const std::int32_t hand : { 0, 1 }) {
 				auto* spell = skyrim_cast<RE::SpellItem*>(player->GetEquippedObject(hand == 0));
-				if (spell && std::ranges::any_of(spell->effects, changed)) {
-					out.push_back({ spell, hand });
+				if (!spell) {
+					continue;
+				}
+				HandCall call{ spell, hand, {}, {}, gHandLetGo[static_cast<std::size_t>(hand)].load(std::memory_order_relaxed), false, spell->GetFormID() };
+				for (const auto* e : spell->effects) {
+					if (e && e->baseEffect && a_castChanged.contains(e->baseEffect)) {
+						call.changed.push_back(e->baseEffect);
+					}
+				}
+				if (!call.changed.empty()) {
+					out.push_back(std::move(call));
 				}
 			}
 			return out;
 		}
 
-		void SendHands(const std::vector<HandCall>& a_hands)
+		// the game's own equip calls by hand slot (0 left, 1 right): Papyrus' Actor.UnequipSpell / EquipSpell check their arguments and
+		// jump straight to them (natives 54669 / 54666; 1.5.97 37947 / 37940, 1.6.1170 and 1.7.104 38903 / 38896, the manager
+		// ActorEquipManager's singleton - read in all three exes; VR's Address Library maps the 1.5.97 ids from 0.288.0, EquipCallsReady)
+		void EquipBySlot(RE::ActorEquipManager* a_manager, bool a_equip, RE::Actor* a_actor, RE::SpellItem* a_spell, std::uint32_t a_slot)
 		{
-			for (const auto& [spell, hand] : a_hands) {
-				const bool sent = CallOnPlayer("UnequipSpell", spell, hand, [spell, hand]() {
-					CallOnPlayer("EquipSpell", spell, hand, {});
+			using func_t = void(RE::ActorEquipManager*, RE::Actor*, RE::SpellItem*, std::uint32_t);
+			static REL::Relocation<func_t> unequip{ RELOCATION_ID(37947, 38903) };
+			static REL::Relocation<func_t> equip{ RELOCATION_ID(37940, 38896) };
+			(a_equip ? equip : unequip)(a_manager, a_actor, a_spell, a_slot);
+		}
+
+		// set while our own re-equip runs on this thread (SendHands), so the draw it may pass is never counted as hers
+		std::atomic_bool gOwnEquip{ false };
+
+		// hands an apply left out because they were casting, one entry per hand and spell with every ward it held: re-equipped
+		// at the next art check that finds that hand free and still holding that spell - one queued as her cast ends (Others.cpp
+		// FinishCastImpl) - so a ward held mid-cast is answered once the cast is over and a hand is never re-equipped twice (gLock)
+		std::vector<HandCall> gSwapDeferred;
+		// hands the next menu or devbench apply re-equips, one entry per hand and spell: held back by the swap gate, or holding a ward
+		// whose casting art a background apply moved (another mod's swap, the unlock - it takes no hand looks). An entry is kept only
+		// while that hand still holds that spell (a new equip copies the art afresh), and a refresh of that hand and spell takes it out
+		// (gLock)
+		std::vector<HandCall> gOwedHands;
+		std::atomic_bool      gHandsOwed{ false };  // gSwapDeferred holds something: the cast-end hook's one test
+
+		// gLock held: the armed word follows the two lists
+		void ArmOwed()
+		{
+			gHandsOwed.store(!gSwapDeferred.empty(), std::memory_order_relaxed);
+		}
+
+		[[nodiscard]] bool HandCasting(std::int32_t a_hand);
+
+		// what a send did with one hand (AfterSend acts on it)
+		enum class Sent : std::uint8_t
+		{
+			kDone,     // re-equipped
+			kGone,     // the hand holds another spell now: its equip copied that art afresh, nothing is owed
+			kCasting,  // a cast started since the hand was picked: it waits for the cast's end
+			kNotRun,   // no player or equip manager, or the spell not back in the hand after the equip: the hand keeps its turn
+			kNoCalls,  // VR with an Address Library older than the equip calls: the hand keeps its art until her next draw
+			kEmptied,  // the equip after the unequip was refused and the hand is empty: it waits, and its next send equips the spell only
+		};
+		// one outcome per hand: a send holds at most one call per hand (left, right), so its outcomes need no allocation
+		using Sents = std::array<Sent, 2>;
+
+		// VR's Address Library maps the two equip ids from release 0.288.0 on; an id missing there stops the game at its first use
+		[[nodiscard]] bool EquipCallsReady()
+		{
+#ifdef ENABLE_SKYRIM_VR
+			static const bool ready = REL::IDDB::get().IsVRAddressLibraryAtLeastVersion("0.288.0");
+			return ready;
+#else
+			return true;
+#endif
+		}
+
+		// a waiting or owed call still applies: her hand let no spell go since it was made, and it holds that spell - or is still empty
+		// after a refused equip of ours
+		[[nodiscard]] bool StillOwed(RE::PlayerCharacter* a_player, const HandCall& a_c)
+		{
+			if (!a_player || (a_c.hand != 0 && a_c.hand != 1) || a_c.letGo != gHandLetGo[static_cast<std::size_t>(a_c.hand)].load(std::memory_order_relaxed)) {
+				return false;
+			}
+			auto* held = a_player->GetEquippedObject(a_c.hand == 0);
+			return held ? skyrim_cast<RE::SpellItem*>(held) == a_c.spell : a_c.restore;
+		}
+
+		// each hand by the game's own calls in this main-thread task, its outcome into a_out (kNotRun until sent). The hand is looked at
+		// again here, as listeners and shield moves ran since it was picked: one holding another spell is left (the old spell never goes
+		// over hers), one casting now waits
+		void SendHands(const std::vector<HandCall>& a_hands, Sents& a_out)
+		{
+			std::ranges::fill(a_out, Sent::kNotRun);
+			if (a_hands.size() > a_out.size()) {
+				return;
+			}
+			// before the manager's singleton: on VR an Address Library too old for the calls is never asked for any of their ids
+			if (!EquipCallsReady()) {
+				static std::atomic_bool told{ false };
+				if (!a_hands.empty() && !told.exchange(true)) {
+					Guarded("hand refresh line", []() {
+						SKSE::log::warn("hand refresh: VR's Address Library is older than 0.288.0 - a held ward keeps its art until the next draw (update it to have it at once)");
+					});
+				}
+				std::ranges::fill(a_out, Sent::kNoCalls);
+				return;
+			}
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* equipManager = RE::ActorEquipManager::GetSingleton();
+			if (!player || !equipManager) {
+				return;
+			}
+			for (std::size_t i = 0; i < a_hands.size(); ++i) {
+				const auto& call = a_hands[i];
+				const auto  spell = call.spell;
+				const auto  hand = call.hand;
+				const char* side = hand == 0 ? "left" : "right";
+				// the spell is read only while the hand still holds it: a spell made at run time may be gone once the hand let it go; a hand
+				// a refused equip of ours left empty has its spell looked up again by its id first
+				auto* held = player->GetEquippedObject(hand == 0);
+				// a hand that let its spell go since the call was made (a listener's own re-equip) copied the art afresh: owed nothing
+				const bool letGoSince = (hand == 0 || hand == 1) && call.letGo != gHandLetGo[static_cast<std::size_t>(hand)].load(std::memory_order_relaxed);
+				const bool holds = held && !letGoSince && skyrim_cast<RE::SpellItem*>(held) == spell;
+				const bool refill = !held && !letGoSince && call.restore && RE::TESForm::LookupByID<RE::SpellItem>(call.spellId) == spell;
+				a_out[i] = !holds && !refill ? Sent::kGone : HandCasting(hand) ? Sent::kCasting :
+				                                                                 Sent::kDone;
+				const auto* caster = player->GetActorRuntimeData().magicCasters[hand];
+				Guarded("hand refresh line", [&]() {
+					SKSE::log::info("hand refresh ({}): at the send the hand {} (caster state {}{})", side,
+						!holds && !refill          ? std::string("no longer holds its spell") :
+						refill                     ? std::format("is empty since a refused equip - {} goes back", spell->GetName()) :
+						a_out[i] == Sent::kCasting ? std::format("holds {}, casting it - it waits for the cast's end", spell->GetName()) :
+													 std::format("still holds {}", spell->GetName()),
+						caster ? static_cast<int>(caster->state.get()) : -1, caster && caster->currentSpell ? ", a spell in it" : "");
 				});
-				SKSE::log::info("hand refresh ({}): {} re-equipped {}", hand == 0 ? "left" : "right", spell->GetName(), sent ? "(sent)" : "(VM not ready)");
+				if (a_out[i] != Sent::kDone) {
+					continue;
+				}
+				// the unequip may let go of the hand's last hold on a spell made at run time: it is looked up again by its id before
+				// the equip uses it, and only its id is named after the equip
+				const auto id = call.spellId;
+				gOwnEquip = true;
+				// a listener's throw ends here: the hand is read below as after any refused equip, and gOwnEquip never stays set
+				if (!refill) {
+					Guarded("hand refresh unequip", [&]() { EquipBySlot(equipManager, false, player, spell, static_cast<std::uint32_t>(hand)); });
+				}
+				// a listener of the unequip that put something else in that hand meanwhile wins: it is newer than the spell this puts back
+				const auto* newer = player->GetEquippedObject(hand == 0);
+				if (newer && skyrim_cast<const RE::SpellItem*>(newer) != spell) {
+					gOwnEquip = false;
+					a_out[i] = Sent::kGone;
+					Guarded("hand refresh line", [&]() { SKSE::log::info("hand refresh ({}): another object came into the hand as its spell left - left there", side); });
+					continue;
+				}
+				const bool alive = RE::TESForm::LookupByID<RE::SpellItem>(id) == spell;
+				if (alive) {
+					Guarded("hand refresh equip", [&]() { EquipBySlot(equipManager, true, player, spell, static_cast<std::uint32_t>(hand)); });
+				}
+				gOwnEquip = false;
+				if (!alive) {
+					a_out[i] = Sent::kGone;
+					Guarded("hand refresh line", [&]() { SKSE::log::warn("hand refresh ({}): its spell {:08X} was gone after the unequip - not equipped again", side, id); });
+					continue;
+				}
+				// done only when the spell is back in that hand: a refused equip that left the hand empty waits to put it back, one that left
+				// another object there is owed nothing
+				if (auto* after = player->GetEquippedObject(hand == 0); skyrim_cast<RE::SpellItem*>(after) != spell) {
+					a_out[i] = after ? Sent::kGone : Sent::kEmptied;
+					Guarded("hand refresh line", [&]() { SKSE::log::warn("hand refresh ({}): spell {:08X} was not back in the hand after the equip ({})", side, id, after ? "another object is there" : "the hand is empty - it goes back at the next art check"); });
+					continue;
+				}
+				Guarded("hand refresh line", [&]() { SKSE::log::info("hand refresh ({}): spell {:08X} re-equipped by the game's own calls", side, id); });
 			}
 		}
 	}
@@ -1018,6 +1158,251 @@ namespace Plugin
 		return loaded;
 	}
 
+	namespace
+	{
+		// the wards whose hand a re-dress after another mod's swap re-equipped, each with the count of her own draws and casts then
+		// (gHerActions): answered again only for a swap seen after a later draw or cast of hers (WardMath.h SwapSendNow); cleared by a
+		// load or a loading screen (gLock)
+		std::unordered_map<const RE::EffectSetting*, std::uint32_t> gSwapSent;
+		std::atomic<std::uint32_t>                                  gHerActions{ 0 };
+		// adds each effect of a_from that a_to lacks
+		void MergeEffects(std::vector<const RE::EffectSetting*>& a_to, const std::vector<const RE::EffectSetting*>& a_from)
+		{
+			for (const auto* e : a_from) {
+				if (std::ranges::find(a_to, e) == a_to.end()) {
+					a_to.push_back(e);
+				}
+			}
+		}
+
+		// one entry per hand and spell in a_list, the wards of a second merged into the first. Taken by value: a caller that moves its
+		// record in (AfterSend, into room it made first) allocates nothing here when the entry is new or holds those wards already
+		void AddCall(std::vector<HandCall>& a_list, HandCall a_call)
+		{
+			const auto it = std::ranges::find_if(a_list, [&](const HandCall& a_c) { return a_c.hand == a_call.hand && a_c.spell == a_call.spell; });
+			if (it == a_list.end()) {
+				a_list.push_back(std::move(a_call));
+			} else if (it->letGo != a_call.letGo) {
+				// her hand let the spell go between the two: the older is owed nothing, and its refused equips count for nothing
+				if (it->letGo < a_call.letGo) {
+					*it = std::move(a_call);
+				}
+			} else {
+				MergeEffects(it->changed, a_call.changed);
+				MergeEffects(it->answers, a_call.answers);
+				it->restore = it->restore || a_call.restore;
+				it->tries = (std::max)(it->tries, a_call.tries);
+				it->triedAt = (std::max)(it->triedAt, a_call.triedAt);
+				it->wait = it->wait || a_call.wait;
+			}
+		}
+
+		// gLock held: a hand waits for its re-equip
+		void Defer(HandCall a_call)
+		{
+			AddCall(gSwapDeferred, std::move(a_call));
+			ArmOwed();
+		}
+
+		// gLock held, before a send: room for every hand of it in the waiting list, so AfterSend's records never need memory once a
+		// hand may be empty
+		void RoomForSend(std::size_t a_hands)
+		{
+			gSwapDeferred.reserve(gSwapDeferred.size() + a_hands);
+		}
+
+		// an emptied hand asks for its art check at once this many times in a row; after that it waits for her next action
+		constexpr std::uint8_t kEmptiedTries = 3;
+
+		// gLock held: a waiting entry of this hand and spell rides in this call, one re-equip for both. The entry stays in the list
+		// until DropDeferred, once the whole batch is built
+		void MergeDeferred(HandCall& a_call)
+		{
+			const auto it = std::ranges::find_if(gSwapDeferred, [&](const HandCall& a_d) { return a_d.hand == a_call.hand && a_d.spell == a_call.spell && a_d.letGo == a_call.letGo; });
+			if (it == gSwapDeferred.end()) {
+				return;
+			}
+			MergeEffects(a_call.changed, it->changed);
+			MergeEffects(a_call.answers, it->answers);
+		}
+
+		// gLock held, after every allocation of a batch: the waiting entries its calls merged leave the list (no allocation)
+		void DropDeferred(const std::vector<HandCall>& a_calls)
+		{
+			std::erase_if(gSwapDeferred, [&](const HandCall& a_d) {
+				return std::ranges::any_of(a_calls, [&](const HandCall& a_c) { return a_c.hand == a_d.hand && a_c.spell == a_d.spell; });
+			});
+		}
+
+		// gLock held, after a send: a hand that started a cast, or a send that could not run (no outcome in a_sent counts as one), waits for
+		// the next art check that finds it free - merged into its waiting entry, which a settling send left in place, so nothing is lost if
+		// that merge fails; a hand with a final outcome leaves the waiting list; a re-equipped hand marks the swaps it answered (with
+		// a_action, her action count before the send) and leaves the owed list, so the next menu apply does not re-equip it again; a hand
+		// holding another spell is owed nothing
+		// true when a hand an equip of ours left empty should be filled again by an art check now (the caller queues it, outside gLock)
+		void RecordAnswers(std::vector<HandCall>& a_hands, const Sents& a_sent, std::uint32_t a_action,
+			const std::array<std::pair<std::int32_t, RE::SpellItem*>, 2>& a_who);
+
+		bool AfterSend(std::vector<HandCall>& a_hands, const Sents& a_sent, std::uint32_t a_action)
+		{
+			const auto outcome = [&](std::size_t a_i) { return a_i < a_sent.size() ? a_sent[a_i] : Sent::kNotRun; };
+			bool       refill = false;
+			// the outcomes kept first: each hand's identity, before a record is moved out of the list
+			std::array<std::pair<std::int32_t, RE::SpellItem*>, 2> who{};
+			for (std::size_t i = 0; i < a_hands.size() && i < who.size(); ++i) {
+				who[i] = { a_hands[i].hand, a_hands[i].spell };
+			}
+			for (std::size_t i = 0; i < a_hands.size(); ++i) {
+				if (const auto o = outcome(i); o == Sent::kCasting || o == Sent::kNotRun) {
+					Defer(std::move(a_hands[i]));
+				} else if (o == Sent::kEmptied) {
+					auto& back = a_hands[i];
+					back.restore = true;
+					back.tries = static_cast<std::uint8_t>((std::min)(back.tries + 1, kEmptiedTries + 1));  // held there, never round to 0
+					back.wait = back.tries <= kEmptiedTries;
+					back.triedAt = a_action;
+					refill = refill || back.wait;
+					Defer(std::move(back));
+				}
+			}
+			// every hand that waits is in the list: the owed flag is armed now, before any answer is recorded
+			ArmOwed();
+			// the swap answers only keep a swap from being sent twice: a failure recording them never stops the refill asked for above
+			try {
+				RecordAnswers(a_hands, a_sent, a_action, who);
+			} catch (...) {
+			}
+			ArmOwed();
+			return refill;
+		}
+
+		void RecordAnswers(std::vector<HandCall>& a_hands, const Sents& a_sent, std::uint32_t a_action,
+			const std::array<std::pair<std::int32_t, RE::SpellItem*>, 2>& a_who)
+		{
+			const auto outcome = [&](std::size_t a_i) { return a_i < a_sent.size() ? a_sent[a_i] : Sent::kNotRun; };
+			// every finished hand leaves the lists first (no allocation), so an answer that cannot be kept leaves no hand owed twice
+			for (std::size_t i = 0; i < a_hands.size() && i < a_who.size(); ++i) {
+				const auto o = outcome(i);
+				if (o == Sent::kCasting || o == Sent::kNotRun || o == Sent::kEmptied) {
+					continue;
+				}
+				const auto same = [&who = a_who[i]](const HandCall& a_c) { return a_c.hand == who.first && a_c.spell == who.second; };
+				std::erase_if(gSwapDeferred, same);
+				if (o == Sent::kDone) {
+					std::erase_if(gOwedHands, same);
+				}
+			}
+			for (std::size_t i = 0; i < a_hands.size(); ++i) {
+				if (outcome(i) == Sent::kDone) {
+					for (const auto* e : a_hands[i].answers) {
+						gSwapSent.insert_or_assign(e, a_action);
+					}
+				}
+			}
+		}
+
+		// a refused equip's refill, in a later drain: SKSE runs a task added while its queue drains in that same drain (skse64
+		// Hooks_Threads.cpp ProcessTasks pops until empty), so a retry queued straight from a main-thread task could spend every try on
+		// the state that just refused it. It hops through one UI task first, which runs outside this drain; until then no art check
+		// sends that hand
+		void QueueRefill()
+		{
+			const auto retry = []() {
+				{
+					std::scoped_lock l{ gLock };
+					for (auto& call : gSwapDeferred) {
+						call.wait = false;
+					}
+				}
+				(void)QueueArtCheck("as an equip of ours left her hand empty");
+			};
+			bool hopped = false;
+			try {
+				// SKSE drops a UI task without a word while the game has no UI queue
+				if (auto* tasks = RE::UIMessageQueue::GetSingleton() ? SKSE::GetTaskInterface() : nullptr) {
+					tasks->AddUITask([retry]() { Guarded("emptied hand retry", retry); });
+					hopped = true;
+				}
+			} catch (...) {
+			}
+			if (!hopped) {
+				retry();
+			}
+		}
+
+		// the deferred hands now free. Main thread, no lock
+		// held on entry
+		void SettleOwedHands()
+		{
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!player || !gHandsOwed.load(std::memory_order_relaxed)) {
+				return;
+			}
+			std::vector<HandCall> now;
+			Sents                 sent{ Sent::kNotRun, Sent::kNotRun };
+			{
+				std::scoped_lock l{ gLock };
+				// the free hands are sent as copies: each waiting entry stays until AfterSend has its outcome
+				now.reserve(gSwapDeferred.size());
+				for (const auto& call : gSwapDeferred) {
+					// past its tries a hand waits for an action of hers, not for the next art check of anyone's
+					const bool spent = call.tries > kEmptiedTries && call.triedAt == gHerActions.load();
+					if (!call.wait && !spent && StillOwed(player, call) && !HandCasting(call.hand)) {
+						now.push_back(call);
+					}
+				}
+				// a hand whose spell she changed or let go is owed nothing: the new equip copied its art afresh (no allocation)
+				std::erase_if(gSwapDeferred, [&](const HandCall& a_d) { return !StillOwed(player, a_d); });
+				ArmOwed();
+			}
+			if (now.empty()) {
+				return;
+			}
+			const auto action = gHerActions.load();
+			{
+				std::scoped_lock l{ gLock };
+				RoomForSend(now.size());
+			}
+			SendHands(now, sent);
+			bool refill = false;
+			{
+				std::scoped_lock l{ gLock };
+				refill = AfterSend(now, sent, action);
+			}
+			if (refill) {
+				QueueRefill();
+			}
+		}
+	}
+
+	void NoteHerAction() noexcept
+	{
+		if (!gOwnEquip.load(std::memory_order_relaxed)) {
+			gHerActions.fetch_add(1, std::memory_order_relaxed);
+		}
+	}
+
+	void NoteHandLetGo(std::int32_t a_hand) noexcept
+	{
+		if ((a_hand == 0 || a_hand == 1) && !gOwnEquip.load(std::memory_order_relaxed)) {
+			gHandLetGo[static_cast<std::size_t>(a_hand)].fetch_add(1, std::memory_order_relaxed);
+		}
+	}
+
+	void ForgetOwedHands()
+	{
+		std::scoped_lock l{ gLock };
+		gSwapDeferred.clear();
+		gOwedHands.clear();
+		gSwapSent.clear();
+		ArmOwed();
+	}
+
+	bool HandsOwed() noexcept
+	{
+		return gHandsOwed.load(std::memory_order_relaxed);
+	}
+
 	// another mod's script can swap a dressed ward's art after we dressed it (Strange Runes does at every load and on its MCM):
 	// looked at when that can happen - a menu closing, her drawing her hands, casting or blocking, any caster's ward starting - and a swapped
 	// ward is dressed again; otherwise the 360 unlock is read again (one actor value, an apply
@@ -1052,6 +1437,8 @@ namespace Plugin
 		} else {
 			CheckUnlock(kWhyUnlock);
 		}
+		// the hands owed last: after a swap seen now was dressed again, so a hand freed from its cast never copies a swapped record
+		SettleOwedHands();
 	}
 
 	namespace
@@ -1066,9 +1453,6 @@ namespace Plugin
 
 	namespace
 	{
-		// casting art a background apply moved (another mod's swap, the unlock), which takes no hand looks: the next menu or
-		// devbench apply re-equips those hands, as it would have found nothing moved (gLock)
-		std::unordered_set<const RE::EffectSetting*> gCastPending;
 
 		// what an apply moves on the shields: made once Dynamic Wards' own work is done and no lock is held, as a dispel, an
 		// ability given back and the game's equip step each tell other mods at once
@@ -1221,9 +1605,43 @@ namespace Plugin
 			return out;
 		}
 
+		// a hand in the middle of a cast: a re-equip would end the cast, so it waits for the next art check that finds it free (gSwapDeferred)
+		[[nodiscard]] bool HandCasting(std::int32_t a_hand)
+		{
+			// a cast from its start to its hold: the start states (CommonLib's kUnk01 Start, kUnk02 StartCharge, kUnk04 PreStart) come first
+			// in a raise, and the art check runs on her cast's own event, often while the caster is in one of them; the end states (kUnk07,
+			// the interrupt ones kUnk08 / kUnk09) are a cast already over
+			const auto casting = [](const RE::ActorMagicCaster* a_caster) {
+				using S = RE::MagicCaster::State;
+				if (!a_caster || !a_caster->currentSpell) {
+					return false;
+				}
+				switch (a_caster->state.get()) {
+				case S::kUnk01:
+				case S::kUnk02:
+				case S::kReady:
+				case S::kUnk04:
+				case S::kCharging:
+				case S::kCasting:
+					return true;
+				default:
+					return false;
+				}
+			};
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!player || (a_hand != 0 && a_hand != 1)) {
+				return false;
+			}
+			const auto* mine = player->GetActorRuntimeData().magicCasters[a_hand];
+			const auto* other = player->GetActorRuntimeData().magicCasters[1 - a_hand];
+			// a dual cast is one cast of both hands, whichever caster carries it: a re-equip of either would end it
+			return casting(mine) || (casting(other) && (other->GetIsDualCasting() || (mine && mine->GetIsDualCasting())));
+		}
+
 		// a ward already in the hand takes its new art now, not at the next equip: the casting art a background apply swapped is
 		// taken by a menu or devbench apply, which re-equips only the hands it changed, and dropped by a load, a new game or a
-		// loading screen, which equip everything afresh. Every other apply (the re-dress after another mod swapped the art, an
+		// loading screen, which equip everything afresh. The re-dress after another mod swapped the art re-equips a hand that already
+		// holds the swapped ward (it was drawn in the other mod's art), never mid-cast (a casting hand waits for the next art check that finds it free), and a ward once per draw or cast of hers. Every other apply (an
 		// unlock check) keeps it for the next menu or devbench apply
 		// gLock held, after the colors were applied
 		std::vector<HandCall> HandsAfterColors(std::string_view a_why, std::unordered_set<const RE::EffectSetting*> a_castChanged)
@@ -1231,14 +1649,127 @@ namespace Plugin
 			const bool takesHands = a_why == "menu" || a_why == "devbench";
 			const bool fresh = a_why == kWhyGameLoaded || a_why == kWhyNewGame || a_why == kWhyLoadingScreen || a_why == kWhyDataLoaded;
 			if (takesHands) {
-				a_castChanged.insert(gCastPending.begin(), gCastPending.end());
-				gCastPending.clear();
-				return HandsToRefresh(a_castChanged);
+				// the batch is built with every source list left whole (the owed hands, the waiting entries); they are emptied only once
+				// nothing left can throw, so a failed allocation loses no refresh
+				auto       calls = HandsToRefresh(a_castChanged);
+				auto*      player = RE::PlayerCharacter::GetSingleton();
+				const auto holds = [&](const HandCall& a_c) { return StillOwed(player, a_c); };
+				// an owed hand still holding its spell is re-equipped now, once with whatever else it is sent for
+				for (const auto& owed : gOwedHands) {
+					if (holds(owed)) {
+						auto call = owed;
+						call.answers.clear();  // a menu or devbench refresh answers no swap
+						AddCall(calls, call);
+					}
+				}
+				// a waiting hand whose cast is over rides in this apply too (its swap answers kept); one still casting keeps waiting
+				// (so does an emptied hand whose refill waits for the later drain, QueueRefill)
+				for (const auto& waiting : gSwapDeferred) {
+					if (!waiting.wait && holds(waiting)) {
+						AddCall(calls, waiting);
+					}
+				}
+				std::vector<HandCall> send;
+				send.reserve(calls.size());
+				for (auto& call : calls) {
+					// a menu or devbench apply never cuts a cast either: the hand waits for the cast's end as a swap's answer does (merged
+					// into its waiting entry)
+					if (HandCasting(call.hand)) {
+						Defer(call);
+						continue;
+					}
+					send.push_back(std::move(call));
+				}
+				// room for the batch's waiting entries first: a reservation that fails throws before any source list is emptied
+				RoomForSend(send.size());
+				gOwedHands.clear();
+				DropDeferred(send);
+				ArmOwed();
+				return send;
+			}
+			if (a_why == kWhyArtSwapped) {
+				const auto action = gHerActions.load();
+				const auto sendNow = SwapSendNow(gSwapSent, a_castChanged, action);
+				// every hand holding a changed ward, each with all of its changed effects: its wards are this answer's, never the next menu
+				// apply's (that would re-equip a hand answered now a second time)
+				auto        hands = HandsToRefresh(a_castChanged);
+				std::size_t unanswered = 0;
+				for (auto& call : hands) {
+					// a hand re-equipped for this swap answers every ward its spell carries, changed or not (the re-equip copies them all): a
+					// swap of any of them before her next draw or cast is the answer of a mod that swaps at every equip
+					call.answers.clear();
+					for (const auto* fx : call.spell->effects) {
+						if (fx && fx->baseEffect && std::ranges::find(call.answers, fx->baseEffect) == call.answers.end()) {
+							call.answers.push_back(fx->baseEffect);
+						}
+					}
+					for (const auto* e : call.changed) {
+						if (a_castChanged.erase(e) && !sendNow.contains(e)) {
+							++unanswered;
+						}
+					}
+				}
+				// only a hand holding a ward to answer now; a casting hand waits by hand and spell (gSwapDeferred) for the next art check
+				// that finds it free, as a re-equip would end its cast
+				// a hand the swap gate holds back gets no automatic re-equip now; it waits by hand and spell (gOwedHands), so the next menu or
+				// devbench apply re-equips that hand alone (AfterSend takes it out once the hand is refreshed)
+				// an owed hand that let its spell go or holds another now is owed nothing: out before new work is added
+				std::erase_if(gOwedHands, [player = RE::PlayerCharacter::GetSingleton()](const HandCall& a_c) { return !StillOwed(player, a_c); });
+				std::erase_if(hands, [&](const HandCall& a_call) {
+					if (std::ranges::none_of(a_call.changed, [&](const auto* e) { return sendNow.contains(e); })) {
+						AddCall(gOwedHands, a_call);
+						return true;
+					}
+					if (HandCasting(a_call.hand)) {
+						Defer(a_call);
+						return true;
+					}
+					return false;
+				});
+				// the wards answered are marked once their hand is re-equipped (AfterSend), never before the send; a changed ward no hand holds
+				// is owed nothing (the next equip copies its art afresh)
+				// a hand sent now takes its waiting entry with it, so the art check's settling never re-equips it a second time: every merge
+				// first, the entries dropped after them - last, so nothing that can throw runs between the drop and the send (the line below
+				// is guarded)
+				// the waiting list's room for the send's outcomes is made first, as the menu's batch does: a failed reservation then throws
+				// before any waiting entry is dropped, so no refresh owed is lost
+				RoomForSend(hands.size());
+				for (auto& call : hands) {
+					MergeDeferred(call);
+				}
+				DropDeferred(hands);
+				ArmOwed();
+				// what each answer did, for the game leg that measures it: how often a swap comes back with no draw or cast of hers between
+				// guarded: a failed line never stops the send of the hands picked above
+				Guarded("swap answer line", [&]() {
+					SKSE::log::info("swap answer: her action {}; {} hand(s) to re-equip, {} ward(s) left unanswered (no draw or cast of hers since their last answer), {} hand(s) waiting for a cast's end",
+						action, hands.size(), unanswered, gSwapDeferred.size());
+				});
+				return hands;
 			}
 			if (fresh) {
-				gCastPending.clear();
+				// every hand copies its art afresh: nothing is owed to a hand that still holds its spell. A loading screen within the same
+				// game keeps a hand our refused equip left empty (a restore entry): no loading screen equips it again, so dropping it would
+				// lose her spell from that hand; the next art check that finds the hand free fills it as before
+				gSwapSent.clear();
+				if (a_why == kWhyLoadingScreen) {
+					std::erase_if(gSwapDeferred, [](const HandCall& a_c) { return !a_c.restore; });
+					// what refused it may have ended with the place she left: its tries start over
+					for (auto& call : gSwapDeferred) {
+						call.tries = 0;
+					}
+				} else {
+					gSwapDeferred.clear();
+				}
+				gOwedHands.clear();
+				ArmOwed();
 			} else {
-				gCastPending.insert(a_castChanged.begin(), a_castChanged.end());
+				// a background apply takes no hand looks: each hand holding a ward whose art it moved is owed a re-equip at the next menu or
+				// devbench apply, by hand and spell (an owed hand no longer owed leaves first)
+				std::erase_if(gOwedHands, [player = RE::PlayerCharacter::GetSingleton()](const HandCall& a_c) { return !StillOwed(player, a_c); });
+				for (const auto& call : HandsToRefresh(a_castChanged)) {
+					AddCall(gOwedHands, call);
+				}
 			}
 			return {};
 		}
@@ -1355,16 +1886,36 @@ namespace Plugin
 			std::scoped_lock l{ gLock };
 			done.hands = HandsAfterColors(done.why, std::move(done.castChanged));
 		}
-		MoveShieldWards(done.shields);
-		const auto& c = done.changes;
-		SKSE::log::info("apply ({}): {} dressed; changed {} art, {} light, {} shield; {} hand(s) to re-equip; ward light {}, colored lights {}; dome {}",
-			done.why, done.dressed, c.art, c.light, c.shield, done.hands.size(), done.light ? "on" : "off", ColoredLightsOn() ? "on" : "off",
-			!done.use360 ? "normal" : done.unlocked ? "360 (unlocked)" :
-													  "360 (locked)");
-		if (done.artChanged) {
-			SKSE::GetMessagingInterface()->Dispatch(kArtChanged, nullptr, 0, nullptr);
+		// the hands picked above hold entries taken from the waiting list: nothing between here and AfterSend may throw past them
+		// each step its own guard: a failed shield move or log line never keeps the art-change notice from the listeners
+		Guarded("apply's shields", [&]() { MoveShieldWards(done.shields); });
+		Guarded("apply's art-change notice", [&]() {
+			if (auto* messaging = done.artChanged ? SKSE::GetMessagingInterface() : nullptr) {
+				messaging->Dispatch(kArtChanged, nullptr, 0, nullptr);
+			}
+		});
+		Guarded("apply's line", [&]() {
+			const auto& c = done.changes;
+			SKSE::log::info("apply ({}): {} dressed; changed {} art, {} light, {} shield; {} hand(s) to re-equip; ward light {}, colored lights {}; dome {}",
+				done.why, done.dressed, c.art, c.light, c.shield, done.hands.size(), done.light ? "on" : "off", ColoredLightsOn() ? "on" : "off",
+				!done.use360 ? "normal" : done.unlocked ? "360 (unlocked)" :
+														  "360 (locked)");
+		});
+		Sents      sent{ Sent::kNotRun, Sent::kNotRun };
+		const auto action = gHerActions.load();
+		{
+			std::scoped_lock l{ gLock };
+			RoomForSend(done.hands.size());
 		}
-		SendHands(done.hands);
+		SendHands(done.hands, sent);
+		bool refill = false;
+		{
+			std::scoped_lock l{ gLock };
+			refill = AfterSend(done.hands, sent, action);
+		}
+		if (refill) {
+			QueueRefill();
+		}
 		WardsApplied(done.why.c_str(), done.targets, done.dressed);
 	}
 

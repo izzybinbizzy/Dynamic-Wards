@@ -6,16 +6,20 @@
 // part way proves nothing - Illuminated's fade tests count theirs the same way).
 
 #include "AdvancedSettingsChecks.h"
-#include "FloorLightChecks.h"
 #include "Po3TweaksChecks.h"
 #include "SettingsFileChecks.h"
 #include "SettingsText.h"
 #include "WardMath.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
+#include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -38,7 +42,7 @@ namespace
 #define CHECK(x) Check((x), #x, __LINE__)
 
 	// the fewest checks a whole run makes (raise it when checks are added; lower it only when checks are removed on purpose)
-	constexpr int kFloor = 300 + 8 + 8 + 3 + 3 + FloorLightChecks::kCount + AdvancedSettingsChecks::kCount + AdvancedSettingsChecks::kTableCount +
+	constexpr int kFloor = 300 + 8 + 8 + 3 + 3 + 3 + 7 + 4 + 1 + AdvancedSettingsChecks::kCount + AdvancedSettingsChecks::kTableCount +
 	                       AdvancedSettingsChecks::kShippedCount + Po3TweaksChecks::kCount + SettingsFileChecks::kCount;
 
 	using namespace Plugin;
@@ -647,6 +651,47 @@ namespace
 		// a plain block's colour key: the brightest key at the block's own glow, the fades scaled down from it, nothing without keys
 		CHECK(TrackKey(1.0f, 1.0f, 0.6f) == 0.6f && std::fabs(TrackKey(0.5f, 1.0f, 0.6f) - 0.3f) < 1e-6f);
 		CHECK(TrackKey(0.0f, 1.0f, 0.6f) == 0.0f && TrackKey(1.0f, 0.0f, 0.6f) == 0.0f);
+		// a smooth colour key: the 360 dome's rise, black to white over its first stretch, drawn as the game draws it - in the ward's blue
+		// all the way, where a key written by its value alone plays the mesh's white up to the next key
+		{
+			struct Rgb
+			{
+				float x = 0.0f, y = 0.0f, z = 0.0f;
+				Rgb   operator*(float a_k) const { return { x * a_k, y * a_k, z * a_k }; }
+				bool  operator==(const Rgb&) const = default;
+			};
+			const auto draw = [](const SmoothKey<Rgb>& a_key, float a_t) {
+				const auto one = [a_t](float a_v, float a_out, float a_a, float a_b) { return a_v + a_t * (a_out + a_t * (a_a + a_t * a_b)); };
+				return Rgb{ one(a_key.value.x, a_key.out.x, a_key.a.x, a_key.b.x), one(a_key.value.y, a_key.out.y, a_key.a.y, a_key.b.y),
+					one(a_key.value.z, a_key.out.z, a_key.a.z, a_key.b.z) };
+			};
+			const Rgb            blue{ 0.14f, 0.41f, 1.0f };
+			const Rgb            three{ 3.0f, 3.0f, 3.0f }, minusTwo{ -2.0f, -2.0f, -2.0f };  // the game's terms for 0 to 1 with level slopes
+			const SmoothKey<Rgb> made{ .time = 0.0f, .value = {}, .in = {}, .out = {}, .a = three, .b = minusTwo };
+			CHECK(std::fabs(draw(made, 0.5f).x - 0.5f) < 1e-6f && std::fabs(draw(made, 1.0f).x - 1.0f) < 1e-6f);
+			const auto curve = CurveOf(made);
+			CHECK((curve == std::array<float, 4>{ 0.0f, 0.0f, 3.0f, -2.0f }));
+			auto valueOnly = made;
+			valueOnly.value = blue * TrackKey(0.0f, 1.0f, 0.6f);
+			const auto white = draw(valueOnly, 0.9f);
+			CHECK(white.x > 0.9f && white.x == white.z);  // the fault: white just before the next key
+			auto whole = valueOnly;
+			TintCurve(whole, curve, blue, 1.0f, 0.6f);
+			for (const float t : { 0.1f, 0.5f, 0.9f, 1.0f }) {
+				const auto  c = draw(whole, t);
+				const float want = draw(made, t).x * 0.6f;
+				CHECK(std::fabs(c.z - want) < 1e-5f && std::fabs(c.x - want * 0.14f) < 1e-5f && std::fabs(c.y - want * 0.41f) < 1e-5f);
+			}
+			TintCurve(whole, {}, Rgb{}, 0.0f, 0.0f);  // keys that all hold one value: flat
+			CHECK(draw(whole, 0.7f) == whole.value);
+			CHECK(Loudest(0.2f, -0.9f, 0.5f) == -0.9f && Loudest(1.0f, 1.0f, 1.0f) == 1.0f && Loudest(0.0f, 0.0f, -2.0f) == -2.0f);
+		}
+		// a glow strength key: rests at the look's glow, the raise's x3 flare held to it, a fade below it kept, nothing below 0 or for a NaN
+		CHECK(GlowKey(1.0f, 1.0f, 0.6f) == 0.6f && GlowKey(3.0f, 1.0f, 0.6f) == 0.6f && GlowKey(1.519f, 1.0f, 1.4f) == 1.4f);
+		CHECK(std::fabs(GlowKey(0.5f, 1.0f, 0.6f) - 0.3f) < 1e-6f && GlowKey(0.0f, 1.0f, 0.6f) == 0.0f && GlowKey(-2.0f, 1.0f, 0.6f) == 0.0f);
+		CHECK(GlowKey(std::numeric_limits<float>::quiet_NaN(), 1.0f, 0.6f) == 0.0f);
+		// the hit flash: a block of strength 2 keeps its 1.5 pulse and its resting 1 (the old rest at strength x slider doubled them)
+		CHECK(GlowKey(1.5f, 2.0f, 1.0f) == 1.5f && GlowKey(1.0f, 2.0f, 0.5f) == 0.5f && GlowKey(3.0f, 2.0f, 1.0f) == 2.0f);
 		// the menu's Dome color boost: 0 = the color as it is, full = corrected for a screen keeping half
 		CHECK(KeptForBoost(0) == 0.0f && TrueOnScreen(0xFFBE5A, KeptForBoost(0)) == 0xFFBE5A);
 		CHECK(std::fabs(KeptForBoost(100) - 0.5f) < 1e-6f && std::fabs(KeptForBoost(70) - 0.65f) < 1e-6f);
@@ -686,6 +731,34 @@ namespace
 		CHECK(!passes(B{}));
 	}
 
+	// a hand re-equipped after another mod's swap: each changed ward once, again only after the list was cleared
+	void SwappedHands()
+	{
+		// nothing is marked by the pick: only a hand really re-equipped marks its wards
+		std::map<int, std::uint32_t> sent;
+		CHECK((SwapSendNow(sent, std::set<int>{ 1, 2 }, 0u) == std::set<int>{ 1, 2 }) && sent.empty());
+		sent = { { 1, 5u }, { 2, 5u } };
+		// no draw or cast of hers since the answer (a menu closing, our own re-equip's check, however late): the other mod answering
+		// our re-equip - not answered, so the two never loop
+		CHECK((SwapSendNow(sent, std::set<int>{ 2, 3 }, 5u) == std::set<int>{ 3 }) && SwapSendNow(sent, std::set<int>{ 1, 2 }, 5u).empty());
+		// a draw or cast of hers since: a swap on it is answered again
+		CHECK((SwapSendNow(sent, std::set<int>{ 1, 2 }, 6u) == std::set<int>{ 1, 2 }) && (SwapSendNow(sent, std::set<int>{ 1 }, 0u) == std::set<int>{ 1 }));
+		// the slopes: the hand's start (1 1 3 1.519 on strength 1) - every key at or over the cap, or beside one, is flat
+		const std::vector<float>                start{ 1.0f, 1.0f, 3.0f, 1.519f };
+		const std::vector<std::array<float, 2>> startSlopes{ { 0.0f, 0.0f }, { 0.0f, 0.0f }, { 0.0f, 0.0f }, { -1.778f, -0.889f } };
+		CHECK(!SlopeKept(start, startSlopes, 0, 1.0f) && !SlopeKept(start, startSlopes, 1, 1.0f) && !SlopeKept(start, startSlopes, 3, 1.0f));
+		// the hit flash's pulse on strength 2: gentle slopes kept, steep ones that could bulge to the cap flattened; no slopes: flat
+		const std::vector<float>                flash{ 0.0f, 1.5f, 0.0f, 0.0f };
+		const std::vector<std::array<float, 2>> gentle{ { 0.5f, 0.5f }, { 0.5f, 0.5f }, { 0.5f, 0.5f }, { 0.0f, 0.0f } };
+		const std::vector<std::array<float, 2>> steep{ { 3.0f, 3.0f }, { 3.0f, 3.0f }, { 0.0f, 0.0f }, { 0.0f, 0.0f } };
+		CHECK(SlopeKept(flash, gentle, 0, 2.0f) && SlopeKept(flash, gentle, 1, 2.0f) && SlopeKept(flash, gentle, 3, 2.0f) && !SlopeKept(flash, gentle, 4, 2.0f));
+		CHECK(!SlopeKept(flash, steep, 0, 2.0f) && !SlopeKept(flash, steep, 1, 2.0f) && !SlopeKept(flash, std::vector<std::array<float, 2>>{}, 1, 2.0f));
+		// negative keys play as 0 (GlowKey): the bound starts at 0, so steep slopes on them still play flat (CodeRabbit's case on 4f2e76d)
+		const std::vector<float>                below{ -3.0f, -3.0f };
+		const std::vector<std::array<float, 2>> belowSlopes{ { { 6.0f, 6.0f }, { -6.0f, -6.0f } } };
+		CHECK(!SlopeKept(below, belowSlopes, 0, 1.0f) && !SlopeKept(below, belowSlopes, 1, 1.0f));
+	}
+
 	// the Advanced Settings file: the shared reader and writer, this mod's knobs, the file the download ships, and the values read
 	void Advanced()
 	{
@@ -702,20 +775,83 @@ namespace
 	}
 }
 
+// a cached model the game loads again between two applies (Colors.cpp WatchReload, PaintReloaded, PaintKeys): the painted keys are
+// recorded per model; the first copy of the reloaded model queues one main-thread paint, its next copies wait for it, and once it ran
+// every copy wears the look - the next apply paints those same keys again
+namespace
+{
+	void SharedKeys()
+	{
+		const std::array<int, 3> keys{};              // three key arrays: the model as loaded, the game's reload of it, a second reload
+		const void*              painted = &keys[0];  // the first apply painted the loaded model's keys
+		bool                     queued = false;
+		CHECK(WatchKeys(painted, &keys[0], queued) == KeyWatch::kPainted);
+		CHECK(WatchKeys(painted, nullptr, queued) == KeyWatch::kPainted);  // a copy with no track to read has nothing to paint
+		CHECK(WatchKeys(painted, &keys[1], queued) == KeyWatch::kQueue);
+		queued = true;
+		CHECK(WatchKeys(painted, &keys[1], queued) == KeyWatch::kQueued);  // the next copies wait for the one paint
+		painted = &keys[1];                                                // the main thread painted the reloaded keys
+		queued = false;
+		CHECK(WatchKeys(painted, &keys[1], queued) == KeyWatch::kPainted);
+		CHECK(WatchKeys(painted, &keys[1], queued) == KeyWatch::kPainted);  // the second apply paints those keys again
+		CHECK(WatchKeys(painted, &keys[2], queued) == KeyWatch::kQueue);    // a second reload queues once more
+
+		// a palette block's colour keys on a model the game loaded again come back as loaded - fading along the palette - until they are
+		// pinned to the block's row coordinate again (PinTracks); a track of another shape is never written
+		std::array<std::array<float, 3>, 3> track{ { { 0.1f, 0.2f, 0.3f }, { 0.5f, 0.5f, 0.5f }, { 0.9f, 0.8f, 0.7f } } };
+		const std::array<float, 3>          base{ 0.25f, 0.5f, 0.75f };
+		const auto                          at = [&](std::uint32_t a_n) -> std::array<float, 3>& { return track[a_n]; };
+		CHECK(track[0] != base && track[2] != base);           // the negtest: unpinned keys are not the coordinate
+		CHECK(!PinKeys(3u, 2, at, base) && track[0] != base);  // another key count: nothing written
+		CHECK(PinKeys(3u, 3, at, base));
+		CHECK(track[0] == base && track[1] == base && track[2] == base);  // every key the coordinate
+	}
+}
+
+namespace
+{
+	// each group of checks run once and counted: a group that never ran, or ran no check, fails the run beside the floor
+	int                     gTestGroups = 0;
+	std::vector<void (*)()> gGroupsRun;
+	void                    Group(void (*a_group)(), const char* a_name)
+	{
+		// each group once: a group called twice in place of another would keep the count and leave the other untested
+		if (std::ranges::find(gGroupsRun, a_group) != gGroupsRun.end()) {
+			++gFailed;
+			std::printf("FAIL: the group %s is run twice\n", a_name);
+		}
+		gGroupsRun.push_back(a_group);
+		const int before = gPassed + gFailed;
+		a_group();
+		++gTestGroups;
+		if (gPassed + gFailed == before) {
+			++gFailed;
+			std::printf("FAIL: the group %s ran no check\n", a_name);
+		}
+	}
+	constexpr int kTestGroups = 12;
+}
+
 int main()
 {
-	Text();
-	Ladder();
-	Ranks();
-	Palettes();
-	Settings();
-	Lights();
-	ScreenColor();
-	HandClone();
-	Posture();
-	Advanced();
-	Po3TweaksChecks::Run(Check);  // powerofthree's Tweaks: a form key's two spellings, its ini switch, the verdict, both paths
-	FloorLightChecks::Run(Check);
+	Group(Text, "Text");
+	Group(Ladder, "Ladder");
+	Group(Ranks, "Ranks");
+	Group(Palettes, "Palettes");
+	Group(Settings, "Settings");
+	Group(Lights, "Lights");
+	Group(ScreenColor, "ScreenColor");
+	Group(HandClone, "HandClone");
+	Group(SwappedHands, "SwappedHands");
+	Group(SharedKeys, "SharedKeys");
+	Group(Posture, "Posture");
+	Group(Advanced, "Advanced");
+	if (gTestGroups != kTestGroups) {
+		++gFailed;
+		std::printf("FAIL: %d groups ran, %d are named\n", gTestGroups, kTestGroups);
+	}
+
+	Po3TweaksChecks::Run(Check);     // powerofthree's Tweaks: a form key's two spellings, its ini switch, the verdict, both paths
 	SettingsFileChecks::Run(Check);  // a settings file there but unreadable is never "no file"
 	std::printf("%d passed, %d failed\n", gPassed, gFailed);
 	if (gPassed < kFloor) {

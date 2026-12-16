@@ -69,8 +69,13 @@ namespace Plugin
 		// descriptors (glue check)
 		void Refuse(void* a_sink, DevBenchAPI::WriteFn a_write, const char* a_reply = "{\"ok\":false,\"error\":\"Dynamic Wards could not handle that\"}") noexcept
 		{
-			if (a_write) {
+			if (!a_write) {
+				return;
+			}
+			try {
 				a_write(a_sink, a_reply);
+			} catch (...) {
+				return;  // the writer is called once: its throw ends here
 			}
 		}
 
@@ -373,12 +378,15 @@ namespace Plugin
 
 	void WardsApplied(const char* a_why, std::size_t a_found, std::size_t a_dressed)
 	{
-		DevBenchGlue::Emit("dynamicwards.applied", json{ { "why", a_why ? a_why : "" }, { "found", a_found }, { "dressed", a_dressed } });
+		// the event's text is built here, before Emit's own guard
+		Guarded("devbench event", [&]() {
+			DevBenchGlue::Emit("dynamicwards.applied", [&] { return json{ { "why", a_why ? a_why : "" }, { "found", a_found }, { "dressed", a_dressed } }; });
+		});
 	}
 
 	void OfferToDevBench()
 	{
-		auto* devbench = DevBenchAPI::GetDevBenchInterface001();
+		auto* devbench = DevBenchGlue::Interface();
 		if (!devbench) {
 			SKSE::log::info("[DEVBENCH] DevBench is not in this load order - the report stays in the log");
 			return;
