@@ -229,14 +229,11 @@ namespace Plugin
 
 		// main thread, gLock not held: a texture load may wait on the loader threads, and one of those may be waiting for gLock to paint a
 		// copy. Once, at the first apply in which a ward wears such a color
-		void LoadGoldVapour()
+		void LoadGoldVapour(const std::array<std::optional<Color>, kSlots>& a_colors)
 		{
 			{
 				std::scoped_lock l{ gLock };
-				if (gGoldVapourTried || std::ranges::none_of(std::views::iota(std::size_t{ 0 }, kSlots), [](std::size_t a_i) {
-						const auto c = SlotColor(a_i);
-						return c && GoldVapour(*c);
-					})) {
+				if (gGoldVapourTried || std::ranges::none_of(a_colors, [](const std::optional<Color>& a_c) { return a_c && GoldVapour(*a_c); })) {
 					return;
 				}
 			}
@@ -1258,7 +1255,12 @@ namespace Plugin
 		const int brightness = Brightness();
 		const int castingGlow = CastingGlow();
 		bool      changed = false;
-		LoadGoldVapour();
+		// every row's color read once: the menu may change one meanwhile, and a row painted gold needs the texture this apply asked for
+		std::array<std::optional<Color>, kSlots> colors{};
+		for (std::size_t i = 0; i < kSlots; ++i) {
+			colors[i] = SlotColor(i);
+		}
+		LoadGoldVapour(colors);
 		std::unique_lock l{ gLock };
 		Bury();
 		const auto swaps = gSwaps, fails = gSwapFails, edits = gEdits;  // the log counts this call
@@ -1269,7 +1271,7 @@ namespace Plugin
 			if (first && !row.models.empty()) {
 				LoadRow(row);
 			}
-			const auto c = SlotColor(i);
+			const auto& c = colors[i];
 			if (!c || !row.loaded) {
 				continue;  // a Vanilla row wears no art of ours
 			}

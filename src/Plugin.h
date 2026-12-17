@@ -62,7 +62,7 @@ namespace Plugin
 	// Wards.cpp: which effects are wards, and what each wears
 	void                                                    MakeArt();                       // data load: each row's neutral art, in memory
 	void                                                    FindWards();                     // data load: every ward, by the 1.0 table and by what it is
-	void                                                    ApplyAll(const char* a_why);     // every dressed ward to what the settings ask for (main thread)
+	bool                                                    ApplyAll(const char* a_why);     // every dressed ward to what the settings ask for (main thread); false: refused, nothing done
 	void                                                    CheckUnlock(const char* a_why);  // re-reads the player's skill or perk; re-applies when it changed
 	bool                                                    Has360Ward();                    // the 360 dome can be worn: 360 Ward.esp loaded, 360 Ward Universal Patch SKSE present AND our 360 domes installed
 	bool                                                    Missing360Patch();               // 360 Ward.esp loaded, its Universal Patch not

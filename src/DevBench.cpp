@@ -269,18 +269,18 @@ namespace Plugin
 			return a_key;
 		}
 
+		// no apply runs before the data load has found the wards, or in a session whose first apply failed
+		json NotApplied() { return DevBenchGlue::Refusal("not applied: the wards are not found yet, or the first apply of this session failed (the log says which)"); }
+
 		// the re-dress on the game's main thread; the callers save before it, so one that reads DynamicWards.ini next reads the new value
 		json ApplyAndRead()
 		{
-			auto now = DevBenchGlue::OnMainThread([]() {
-				ApplyAll("devbench");
-				return StateNow();
-			});
+			auto now = DevBenchGlue::OnMainThread([]() { return ApplyAll("devbench") ? StateNow() : NotApplied(); });
 			if (!now) {
 				return DevBenchGlue::NotRunYet();
 			}
 			if (DevBenchGlue::Refused(*now)) {
-				return *now;  // nothing was queued: the setting is stored (and saved, when asked) but not applied
+				return *now;  // nothing was queued, or the apply was refused: the setting is stored (and saved, when asked) but not applied
 			}
 			return json{ { "ok", true }, { "now", *now } };
 		}
@@ -358,6 +358,12 @@ namespace Plugin
 					return;
 				}
 				saved = saved && SaveSettings();  // before the reply
+				if (!gWardsFound.load(std::memory_order_acquire)) {
+					auto refused = NotApplied();
+					refused["saved"] = saved;
+					DevBenchGlue::Reply(a_sink, a_write, refused);
+					return;
+				}
 				if (!Later("devbench setter", []() { ApplyAll("devbench"); })) {
 					auto refused = DevBenchGlue::NotQueued();
 					refused["saved"] = saved;  // the value is stored (and saved) - only its re-apply could not be queued

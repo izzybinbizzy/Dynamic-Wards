@@ -1842,12 +1842,12 @@ namespace Plugin
 		}
 	}
 
-	void ApplyAll(const char* a_why)
+	bool ApplyAll(const char* a_why)
 	{
 		// DevBench is there before the data is: an apply then would close the models' first look before any art is made
 		if (!gWardsFound.load(std::memory_order_acquire)) {
 			SKSE::log::info("apply ({}): the wards are not found yet - the data load applies everything", a_why ? a_why : "?");
-			return;
+			return false;
 		}
 		Applied done;
 		{
@@ -1898,6 +1898,7 @@ namespace Plugin
 			QueueRefill();
 		}
 		WardsApplied(done.why.c_str(), done.targets, done.dressed);
+		return true;
 	}
 
 	void CheckUnlock(const char* a_why)
