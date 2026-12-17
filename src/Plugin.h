@@ -62,7 +62,7 @@ namespace Plugin
 	// Wards.cpp: which effects are wards, and what each wears
 	void                                                    MakeArt();                       // data load: each row's neutral art, in memory
 	void                                                    FindWards();                     // data load: every ward, by the 1.0 table and by what it is
-	void                                                    ApplyAll(const char* a_why);     // every dressed ward to what the settings ask for (main thread)
+	bool                                                    ApplyAll(const char* a_why);     // every dressed ward to what the settings ask for (main thread); false: refused, nothing done
 	void                                                    CheckUnlock(const char* a_why);  // re-reads the player's skill or perk; re-applies when it changed
 	bool                                                    Has360Ward();                    // the 360 dome can be worn: 360 Ward.esp loaded, 360 Ward Universal Patch SKSE present AND our 360 domes installed
 	bool                                                    Missing360Patch();               // 360 Ward.esp loaded, its Universal Patch not
@@ -88,8 +88,8 @@ namespace Plugin
 
 	// Settings.cpp: DynamicWards.ini, written by the menu
 	void                      LoadSettings();
-	void                      LoadAdvanced();  // the Advanced Settings file, once at data load, before any light (gTuning)
-	void                      SaveSettings();
+	void                      LoadAdvanced();              // the Advanced Settings file, once at data load, before any light (gTuning)
+	bool                      SaveSettings();              // any thread; false when the file was not written (logged)
 	[[nodiscard]] bool        SettingsUnread() noexcept;   // the settings file is there and was not read whole: nothing saved this session
 	[[nodiscard]] bool        SettingsDamaged() noexcept;  // held unread only for a few letters that are not UTF-8: its values are used
 	[[nodiscard]] std::string AdvancedUnread();            // the Advanced Settings files not read whole, by name, or empty: their values are not used
@@ -211,21 +211,23 @@ namespace Plugin
 		kAuto = 0,
 		kOff = 2,
 	};
-	void           StartDomeLights();                                                 // data load, after MakeArt
-	void           HangLightsAgain() noexcept;                                        // any thread: a loading screen ended - every light of ours is made again
-	void           DropLightsForLoad(bool a_saveLoading) noexcept;                    // main thread, SKSE's pre-load (true) and new game: every hold let go in the old world
-	void           SaveLoaded() noexcept;                                             // main thread, SKSE's post-load (worked or not): rounds run again
-	void           WakeLights() noexcept;                                             // any thread: a load or a setting - one round reads every dome and everyone's hands
-	void           NoteDome() noexcept;                                               // any thread: a ward of ours is ending - one round reads the domes
-	void           NoteDomeStart(const RE::ModelReferenceEffect* a_effect) noexcept;  // any thread: that art effect of ours started
-	void           NoteDomeGone(const RE::ModelReferenceEffect* a_effect) noexcept;   // any thread: that art effect of ours ended
-	bool           DomeLit() noexcept;                                                // any thread: any dome light up - an event may be its wearer sneaking
-	void           InstallBodyWatch();                                                // SKSE's post-load: an actor's 3D let go or set names him
-	void           NoteHands(RE::FormID a_actor) noexcept;                            // any thread: his hands may have changed - one round reads him
-	void           SetDomeMode(DomeMode a_mode);
-	void           SetDomeShadowTest(bool a_on);  // devbench only, never saved: the dome lights hung as shadow lights (a trial)
-	nlohmann::json DomeLightsReport();
-	nlohmann::json HandCastersNow();  // main thread only: each lit hand's caster light now, keyed "<actor>/<hand>" (devbench)
+	void                    StartDomeLights();                                                 // data load, after MakeArt
+	void                    HangLightsAgain() noexcept;                                        // any thread: a loading screen ended - every light of ours is made again
+	void                    DropLightsForLoad(bool a_saveLoading) noexcept;                    // main thread, SKSE's pre-load (true) and new game: every hold let go in the old world
+	void                    SaveLoaded() noexcept;                                             // main thread, SKSE's post-load (worked or not): rounds run again
+	void                    WakeLights() noexcept;                                             // any thread: a load or a setting - one round reads every dome and everyone's hands
+	void                    NoteDome() noexcept;                                               // any thread: a ward of ours is ending - one round reads the domes
+	void                    NoteDomeStart(const RE::ModelReferenceEffect* a_effect) noexcept;  // any thread: that art effect of ours started
+	void                    NoteDomeGone(const RE::ModelReferenceEffect* a_effect) noexcept;   // any thread: that art effect of ours ended
+	bool                    DomeLit() noexcept;                                                // any thread: any dome light up - an event may be its wearer sneaking
+	void                    InstallBodyWatch();                                                // SKSE's post-load: an actor's 3D let go or set names him
+	[[nodiscard]] bool      StoreCallRead();                                                   // the game is one whose store call was read (asked before SKSE::Init)
+	inline std::atomic_bool gWardsFound{ false };                                              // the data-load work found the wards: no apply runs before it
+	void                    NoteHands(RE::FormID a_actor) noexcept;                            // any thread: his hands may have changed - one round reads him
+	void                    SetDomeMode(DomeMode a_mode);
+	void                    SetDomeShadowTest(bool a_on);  // devbench only, never saved: the dome lights hung as shadow lights (a trial)
+	nlohmann::json          DomeLightsReport();
+	nlohmann::json          HandCastersNow();  // main thread only: each lit hand's caster light now, keyed "<actor>/<hand>" (devbench)
 
 	// Others.cpp: other casters' own wards - an art of ours another caster wears is swapped as its art effect is made
 	void InstallOthers();  // SKSE's post-load: the hook on the art effect's Init

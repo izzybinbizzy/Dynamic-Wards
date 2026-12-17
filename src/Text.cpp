@@ -53,7 +53,7 @@ namespace Plugin
 			return {};
 		}
 		const auto id = a_form->GetFormID();
-		const auto local = file->IsLight() ? (id & 0xFFF) : (id & 0xFFFFFF);
+		const auto local = Po3Tweaks::LoadedLight(file) ? (id & 0xFFF) : (id & 0xFFFFFF);
 		return std::format("0x{:X}~{}", local, file->GetFilename());
 	}
 }

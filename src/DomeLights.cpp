@@ -89,6 +89,8 @@ namespace Plugin
 		std::mutex                            gLock;
 		std::unordered_map<std::string, Spec> gSpecs;  // dome model (lower case, under meshes\) -> its light
 		std::vector<Lit>                      gLit;
+		// art effects of ours that ended while the game still lists them: no round hangs a light for one (the round only, under gLock)
+		std::vector<const RE::ModelReferenceEffect*> gEnded;
 		// every actor with a light of ours on a hand: the light must reach the ground, which the game's casting light does not, so it is made
 		// like the dome light, affectLand on
 		struct ActorHands
@@ -113,6 +115,7 @@ namespace Plugin
 		std::mutex                                   gNoteLock;
 		std::vector<RE::FormID>                      gNotedHands;  // gNoteLock: actors whose hands may have changed
 		std::vector<const RE::ModelReferenceEffect*> gGone;        // gNoteLock: art effects of ours that ended - names only, never read
+		std::vector<const RE::ModelReferenceEffect*> gStarted;     // gNoteLock: and those that started since the last round, maybe where an ended one was
 		std::atomic_bool                             gAllHands{ false };
 		std::atomic_bool                             gReadDomes{ false };
 		std::atomic_bool                             gRoundQueued{ false };
@@ -573,7 +576,9 @@ namespace Plugin
 		{
 			const bool           on = Wanted() && ColoredLightsOn();
 			std::vector<Showing> live;
-			if (on) {
+			gEnded.insert(gEnded.end(), a_gone.begin(), a_gone.end());
+			std::vector<const RE::ModelReferenceEffect*> listed;  // the ended ones the game still has
+			if (on || !gEnded.empty()) {
 				RE::BSSpinLockGuard guard{ a_lists->magicEffectsLock };
 				for (auto& temp : a_lists->magicEffects) {
 					auto* e = temp.get();
@@ -581,7 +586,11 @@ namespace Plugin
 						continue;
 					}
 					const auto* m = static_cast<RE::ModelReferenceEffect*>(e);
-					if (m->finished || !m->artObject || std::ranges::find(a_gone, m) != a_gone.end()) {
+					if (std::ranges::find(gEnded, m) != gEnded.end()) {
+						listed.push_back(m);
+						continue;
+					}
+					if (!on || m->finished || !m->artObject) {
 						continue;
 					}
 					auto [it, fresh] = gDomeOf.try_emplace(m->artObject, nullptr, kSlots);
@@ -596,6 +605,7 @@ namespace Plugin
 					}
 				}
 			}
+			gEnded = std::move(listed);
 			// a dome whose light no longer matches the shadow switch is hung again whole, in both directions
 			const bool                                   shadowOn = gShadowTest.load();
 			std::vector<const RE::ModelReferenceEffect*> flip;
@@ -680,17 +690,20 @@ namespace Plugin
 			const bool                                   all = gAllHands.exchange(false);
 			const bool                                   again = gHangAgain.exchange(false);
 			std::vector<RE::FormID>                      hands;
-			std::vector<const RE::ModelReferenceEffect*> gone;
+			std::vector<const RE::ModelReferenceEffect*> gone, started;
 			{
 				std::scoped_lock l{ gNoteLock };
 				hands.swap(gNotedHands);
 				// a name noted before its flag went up waits for the round that flag queues: taken with no read of the domes, it would be lost
 				if (domes) {
 					gone.swap(gGone);
+					started.swap(gStarted);
 				}
 			}
 			{
 				std::scoped_lock l{ gLock };
+				// a new effect may sit at the address of one that ended rounds ago
+				std::erase_if(gEnded, [&](const auto* a_e) { return std::ranges::find(started, a_e) != started.end(); });
 				// before any body is read: a body let go after this is named, one let go before it is seen gone
 				gBodiesMatter = true;
 				if (again) {
@@ -743,6 +756,7 @@ namespace Plugin
 			{
 				std::scoped_lock l{ gLock };
 				DropAll(scene);
+				gEnded.clear();
 				gDomeWaiting = false;
 				gBodiesMatter = false;
 				gAnyLit = false;
@@ -750,6 +764,7 @@ namespace Plugin
 			std::scoped_lock l{ gNoteLock };
 			gNotedHands.clear();
 			gGone.clear();
+			gStarted.clear();
 		} catch (...) {
 			// a lock the system could not give: the loading screen's end drops and hangs every light again
 			try {
@@ -782,6 +797,7 @@ namespace Plugin
 		try {
 			std::scoped_lock l{ gNoteLock };
 			std::erase(gGone, a_effect);
+			gStarted.push_back(a_effect);
 		} catch (...) {
 			// a lock the system could not give: his next event reads the domes again
 		}
@@ -836,10 +852,55 @@ namespace Plugin
 		};
 	}
 
+	namespace
+	{
+		// Every 3D a reference is given passes Store3D's call into its loaded event (19730 +0x106 -> 19731; 1.5.97 19303 / 19304), a queued
+		// load's too, which sends no Set3D and, for an actor with no script, no event: so one who walks in with his staff out is named here.
+		// Every reference passes, so a kind and one state word come first. Any thread: only noted, never while a save loads
+		struct BodyStored
+		{
+			static void thunk(RE::TESObjectREFR* a_ref, RE::NiAVObject* a_node)
+			{
+				func(a_ref, a_node);
+				const auto* actor = a_ref && a_node && a_ref->GetFormType() == RE::FormType::ActorCharacter ? static_cast<RE::Actor*>(a_ref) : nullptr;
+				if (actor && !gSaveLoading.load(std::memory_order_acquire) && (gBodiesMatter || actor->AsActorState()->IsWeaponDrawn())) {
+					NoteHands(actor->GetFormID());
+				}
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+
+			static void Install()
+			{
+				if (!StoreCallRead()) {
+					SKSE::log::info("bodies: an actor who walks in with his hands out is lit at his next event (the store call was not read in this game)");
+					return;
+				}
+				const auto   event = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(19304, 19731) }.address();
+				const auto   site = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(19303, 19730) }.address() + 0x106;
+				const auto*  code = reinterpret_cast<const std::uint8_t*>(site);
+				std::int32_t rel = 0;
+				std::memcpy(&rel, code + 1, sizeof(rel));
+				if (code[0] != 0xE8 || site + 5 + static_cast<std::intptr_t>(rel) != event) {
+					SKSE::log::warn("bodies: the store call is not as read (another hook there?) - an actor who walks in with his hands out is lit at his next event");
+					return;
+				}
+				func = SKSE::GetTrampoline().write_call<5>(site, thunk);
+				SKSE::log::info("bodies: an actor's 3D is noted as the game stores it");
+			}
+		};
+	}
+
+	bool StoreCallRead()
+	{
+		const auto version = REL::Module::get().version();
+		return !REL::Module::IsVR() && (version == REL::Version{ 1, 5, 97, 0 } || version == REL::Version{ 1, 6, 1170, 0 } || version == REL::Version{ 1, 7, 104, 0 });
+	}
+
 	void InstallBodyWatch()
 	{
 		BodySet<RE::Character>::Install();
 		BodySet<RE::PlayerCharacter>::Install();
+		BodyStored::Install();
 	}
 
 	void StartDomeLights()

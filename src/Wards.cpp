@@ -147,37 +147,36 @@ namespace Plugin
 
 		// Each shield ward has its own switch, and off means that shield raises no ward at all. A worn
 		// shield raises its ward through its enchantment (Spellbreaker, the Crusader shields) or through an ability its equip
-		// script adds (Reman's shield). While a switch is off, each such entry points at an inert copy of the ward effect (no
-		// art, no light, no actor value, hidden), so the enchantment or ability keeps its length and a save's active effects
-		// still find their entry. The ward effect itself is left as it is: the Creation Club Warlock ring wears Spellbreaker's
-		// effect through its own enchantment and keeps its ward.
+		// script adds (Reman's shield). Each such entry carries one more condition, this shield's hidden global, beside the game's own
+		// IsBlocking: at 0 the game raises no ward there, and a ward that is up ends as one does when the block ends. The entry keeps its
+		// ward, so a save made under either setting loads under the other with nothing left on or missing. The ward effect itself is left as
+		// it is: the Creation Club Warlock ring wears Spellbreaker's effect through its own enchantment and keeps its ward.
 		struct ShieldEntry
 		{
 			RE::Effect*        entry;
 			RE::EffectSetting* ward;
-			RE::EffectSetting* inert;
 			std::size_t        row;
 			RE::MagicItem*     carrier;
-			bool               ability;  // a spell the shield's script adds; else the shield's enchantment
+			bool               ability;   // a spell the shield's script adds; else the shield's enchantment
+			bool               switched;  // it has the condition
 		};
-		std::vector<ShieldEntry> gShieldEntries;
-		bool                     gSharedEnchant = false;  // a shield's enchantment record is worn by something that is not a shield
+		std::vector<ShieldEntry>                       gShieldEntries;
+		std::array<RE::TESGlobal*, kShieldRows.size()> gShieldGlobals{};  // 1 = that shield raises its ward
 
-		RE::EffectSetting* InertCopy(const RE::EffectSetting* a_ward)
+		// the condition in front of the entry's own (first and no "or", so it holds beside whatever follows). false: none could be made
+		[[nodiscard]] bool AddSwitch(RE::Effect& a_entry, RE::TESGlobal* a_global)
 		{
-			auto* e = NewForm<RE::EffectSetting>();
-			if (!e) {
-				return nullptr;
+			auto* item = a_global ? new RE::TESConditionItem() : nullptr;
+			if (!item) {
+				return false;
 			}
-			using Flag = RE::EffectSetting::EffectSettingData::Flag;
-			e->data.archetype = RE::EffectSetting::Archetype::kScript;  // a script effect with no script does nothing
-			e->data.castingType = a_ward->data.castingType;             // the carrier's own cast and delivery, so it is accepted
-			e->data.delivery = a_ward->data.delivery;
-			e->data.primaryAV = RE::ActorValue::kNone;
-			e->data.secondaryAV = RE::ActorValue::kNone;
-			e->data.flags.set(Flag::kHideInUI, Flag::kNoDuration, Flag::kNoMagnitude, Flag::kNoArea, Flag::kPainless, Flag::kNoHitEvent,
-				Flag::kNoHitEffect);
-			return e;
+			item->data.functionData.function = RE::FUNCTION_DATA::FunctionID::kGetGlobalValue;
+			item->data.functionData.params[0] = a_global;
+			item->data.comparisonValue.f = 1.0f;
+			item->data.dataID = 0xFFFFFFFF;  // as a record's own: no alias
+			item->next = a_entry.conditions.head;
+			a_entry.conditions.head = item;
+			return true;
 		}
 
 		// the 360 dome can be worn at all: 360 Ward, its Universal Patch and our 360 domes. gLock held
@@ -247,18 +246,7 @@ namespace Plugin
 			return d;
 		}
 
-		// the ward a shield-row entry raises now: the ward, or its inert copy while that shield's switch is off
-		RE::EffectSetting* ShieldWant(const ShieldEntry& a_s)
-		{
-			return ShieldWardOn(a_s.row) || !a_s.inert ? a_s.ward : a_s.inert;
-		}
-
-		// The live effects follow at once, on the player and every actor near her. They are taken off BEFORE the entries are
-		// switched (refreshed after the switch, Reman's ward ended on the inert copy and
-		// its +20 Ward Power was never taken back - an effect must end on the base effect it started on): a shield's enchantment
-		// effect is dispelled (off: the ward is gone; on: the inert one goes, and the worn shield is given its
-		// ward again at once - Apply), an ability is taken off and, once the entries are switched, given back (rebuilt from its
-		// entries now).
+		// the player and every actor near her, for the Legacy shields' switch
 		std::vector<RE::Actor*> ShieldActors()
 		{
 			std::vector<RE::Actor*> out;
@@ -278,50 +266,6 @@ namespace Plugin
 				}
 			}
 			return out;
-		}
-
-		struct ShieldRefresh
-		{
-			std::vector<std::pair<RE::Actor*, RE::SpellItem*>> giveBack;
-			std::size_t                                        dispelled = 0;
-		};
-
-		ShieldRefresh TakeShieldEffects(const std::vector<const ShieldEntry*>& a_changing)
-		{
-			ShieldRefresh                         r;
-			std::unordered_set<const RE::Effect*> entries;
-			std::unordered_set<RE::SpellItem*>    abilities;
-			for (const auto* s : a_changing) {
-				if (!s->ability) {
-					entries.insert(s->entry);
-				} else if (auto* spell = skyrim_cast<RE::SpellItem*>(s->carrier)) {
-					abilities.insert(spell);
-				}
-			}
-			for (auto* actor : a_changing.empty() ? std::vector<RE::Actor*>{} : ShieldActors()) {
-				std::vector<RE::ActiveEffect*> dispel;
-				if (auto* list = entries.empty() ? nullptr : actor->AsMagicTarget()->GetActiveEffectList()) {
-					for (auto* ae : *list) {
-						if (ae && entries.contains(ae->effect)) {
-							dispel.push_back(ae);
-						}
-					}
-				}
-				for (auto* ae : dispel) {
-					// one dispel may end another: only one still in her list is dispelled (as RecheckShieldWards)
-					auto* list = actor->AsMagicTarget()->GetActiveEffectList();
-					if (list && std::find(list->begin(), list->end(), ae) != list->end() && ae->flags.none(RE::ActiveEffect::Flag::kDispelled)) {
-						ae->Dispel(true);
-						++r.dispelled;
-					}
-				}
-				for (auto* spell : abilities) {
-					if (actor->HasSpell(spell) && actor->RemoveSpell(spell)) {
-						r.giveBack.emplace_back(actor, spell);
-					}
-				}
-			}
-			return r;
 		}
 
 		// loaded, not merely present: LookupModByName also finds a plugin that is installed but not enabled
@@ -632,6 +576,9 @@ namespace Plugin
 		// (gLock)
 		std::vector<HandCall> gOwedHands;
 		std::atomic_bool      gHandsOwed{ false };  // gSwapDeferred holds something: the cast-end hook's one test
+		// an apply that moved casting art has not looked at the hands yet. Still set at the next apply, the last one was cut off
+		// in between (no memory): every ward then counts as moved, so a hand left in its old art is refreshed (gLock)
+		bool gHandsUnseen{ false };
 
 		// gLock held: the armed word follows the two lists
 		void ArmOwed()
@@ -647,7 +594,7 @@ namespace Plugin
 			kDone,     // re-equipped
 			kGone,     // the hand holds another spell now: its equip copied that art afresh, nothing is owed
 			kCasting,  // a cast started since the hand was picked: it waits for the cast's end
-			kNotRun,   // no player or equip manager, or the spell not back in the hand after the equip: the hand keeps its turn
+			kNotRun,   // no player or equip manager, or an unequip that failed with the spell still in the hand: the hand keeps its turn
 			kNoCalls,  // VR with an Address Library older than the equip calls: the hand keeps its art until her next draw
 			kEmptied,  // the equip after the unequip was refused and the hand is empty: it waits, and its next send equips the spell only
 		};
@@ -732,11 +679,22 @@ namespace Plugin
 				const auto id = call.spellId;
 				gOwnEquip = true;
 				// a listener's throw ends here: the hand is read below as after any refused equip, and gOwnEquip never stays set
+				bool left = refill;
 				if (!refill) {
-					Guarded("hand refresh unequip", [&]() { EquipBySlot(equipManager, false, player, spell, static_cast<std::uint32_t>(hand)); });
+					Guarded("hand refresh unequip", [&]() {
+						EquipBySlot(equipManager, false, player, spell, static_cast<std::uint32_t>(hand));
+						left = true;
+					});
 				}
 				// a listener of the unequip that put something else in that hand meanwhile wins: it is newer than the spell this puts back
 				const auto* newer = player->GetEquippedObject(hand == 0);
+				// an unequip cut off before it changed the hand: the old art is still there, so an equip over it would refresh nothing
+				if (!left && newer && skyrim_cast<const RE::SpellItem*>(newer) == spell) {
+					gOwnEquip = false;
+					a_out[i] = Sent::kNotRun;
+					Guarded("hand refresh line", [&]() { SKSE::log::warn("hand refresh ({}): the unequip failed and the hand still holds its spell - tried again at the next art check", side); });
+					continue;
+				}
 				if (newer && skyrim_cast<const RE::SpellItem*>(newer) != spell) {
 					gOwnEquip = false;
 					a_out[i] = Sent::kGone;
@@ -1057,23 +1015,23 @@ namespace Plugin
 				shieldWard.emplace(t.effect, t.row);
 			}
 		}
-		std::vector<ShieldEntry>                                   entries;
-		std::unordered_set<const RE::Effect*>                      seen;
-		std::unordered_map<RE::EffectSetting*, RE::EffectSetting*> inert;
-		auto                                                       collect = [&](RE::MagicItem* a_carrier, bool a_ability) {
+		std::vector<ShieldEntry>              entries;
+		std::unordered_set<const RE::Effect*> seen;
+		auto                                  collect = [&](RE::MagicItem* a_carrier, bool a_ability) {
 			for (auto* e : a_carrier->effects) {
 				const auto it = e ? shieldWard.find(e->baseEffect) : shieldWard.end();
 				if (it == shieldWard.end() || !seen.insert(e).second) {
 					continue;
 				}
-				auto& copy = inert[it->first];
-				if (!copy) {
-					copy = InertCopy(it->first);
-					if (!copy) {
-						SKSE::log::warn("[SHIELD] no inert copy of {} could be made - its shield's Off switch leaves that ward on", Where(it->first));
-					}
+				auto& global = gShieldGlobals[static_cast<std::size_t>(std::ranges::find(kShieldRows, it->second) - kShieldRows.begin())];
+				if (!global) {
+					global = MakeGlobal(std::format("DynamicWardsShield{}", kTokens[it->second]).c_str());
 				}
-				entries.push_back({ e, it->first, copy, it->second, a_carrier, a_ability });
+				const bool switched = AddSwitch(*e, global);
+				if (!switched) {
+					SKSE::log::warn("[SHIELD] no switch could be made for {} - its shield's Off leaves that ward on", Where(it->first));
+				}
+				entries.push_back({ e, it->first, it->second, a_carrier, a_ability, switched });
 			}
 		};
 		if (!shieldWard.empty()) {
@@ -1096,7 +1054,6 @@ namespace Plugin
 				s.ability ? "an ability" : "an enchantment");
 		}
 		// a shield's enchantment record worn by something that is not a shield follows that shield's switch too
-		bool shared = false;
 		if (!entries.empty()) {
 			std::unordered_set<const RE::MagicItem*> shieldEnchants;
 			for (const auto& s : entries) {
@@ -1107,7 +1064,6 @@ namespace Plugin
 			for (auto* armo : dh->GetFormArray<RE::TESObjectARMO>()) {
 				if (armo && !armo->IsShield() && armo->formEnchanting && shieldEnchants.contains(armo->formEnchanting)) {
 					SKSE::log::warn("[SHIELD] {} shares its enchantment with a shield: that shield's switch takes its ward too", Where(armo));
-					shared = true;
 				}
 			}
 		}
@@ -1123,7 +1079,6 @@ namespace Plugin
 			SKSE::log::info("wards: {} dark copies of Strange Runes' ward lights made", gDark.size());
 		}
 		gShieldEntries = std::move(entries);
-		gSharedEnchant = shared;
 		gTargets = std::move(found);
 		gTargetOf.clear();
 		for (std::size_t i = 0; i < gTargets.size(); ++i) {
@@ -1307,13 +1262,14 @@ namespace Plugin
 		// sends that hand
 		void QueueRefill()
 		{
-			const auto retry = []() {
-				{
-					std::scoped_lock l{ gLock };
-					for (auto& call : gSwapDeferred) {
-						call.wait = false;
-					}
+			const auto release = []() {
+				std::scoped_lock l{ gLock };
+				for (auto& call : gSwapDeferred) {
+					call.wait = false;
 				}
+			};
+			const auto retry = [release]() {
+				release();
 				(void)QueueArtCheck("as an equip of ours left her hand empty");
 			};
 			bool hopped = false;
@@ -1325,8 +1281,9 @@ namespace Plugin
 				}
 			} catch (...) {
 			}
+			// no UI task: the hand is filled at the next art check an event brings (a menu closing, a draw, a cast), none queued here
 			if (!hopped) {
-				retry();
+				Guarded("emptied hand kept", release);
 			}
 		}
 
@@ -1454,19 +1411,15 @@ namespace Plugin
 	namespace
 	{
 
-		// what an apply moves on the shields: made once Dynamic Wards' own work is done and no lock is held, as a dispel, an
-		// ability given back and the game's equip step each tell other mods at once
-		struct ShieldMoves
-		{
-			std::vector<std::pair<const ShieldEntry*, RE::EffectSetting*>>   entries{};   // an entry and the ward it raises now
-			std::vector<std::pair<RE::TESObjectARMO*, RE::EnchantmentItem*>> crusader{};  // a Legacy shield and the enchantment it wore
-		};
+		// a Legacy shield and the enchantment it wore: moved in an apply, its wearers followed once Dynamic Wards' own work is done and no lock
+		// is held, as a dispel and the game's equip step each tell other mods at once
+		using CrusaderMoves = std::vector<std::pair<RE::TESObjectARMO*, RE::EnchantmentItem*>>;
 
 		struct Applied
 		{
 			bool                                         artChanged = false;
 			std::unordered_set<const RE::EffectSetting*> castChanged{};  // the effects whose casting art moved in this apply
-			ShieldMoves                                  shields{};
+			CrusaderMoves                                crusader{};
 			std::vector<HandCall>                        hands{};
 			Changes                                      changes;
 			std::string                                  why;
@@ -1494,6 +1447,7 @@ namespace Plugin
 			Changes                                      c;
 			std::size_t                                  dressed = 0;
 			std::unordered_set<const RE::EffectSetting*> castChanged;  // the effects whose casting art moved in this apply
+			const bool                                   cutOff = gHandsUnseen;
 			for (auto& t : gTargets) {
 				auto&       d = t.effect->data;
 				auto* const castBefore = d.castingArt;
@@ -1533,7 +1487,8 @@ namespace Plugin
 						++dressed;
 					}
 				}
-				if (d.castingArt != castBefore) {
+				if (cutOff || d.castingArt != castBefore) {
+					gHandsUnseen = true;
 					castChanged.insert(t.effect);
 				}
 			}
@@ -1574,14 +1529,17 @@ namespace Plugin
 			for (auto& [armo, own] : gShields) {
 				auto* want = (CrusaderOn() && gCrusaderEnch) ? gCrusaderEnch : own;
 				if (armo->formEnchanting != want) {
-					out.shields.crusader.emplace_back(armo, armo->formEnchanting);
+					out.crusader.emplace_back(armo, armo->formEnchanting);
 					armo->formEnchanting = want;
 					++c.shield;
 				}
 			}
-			for (const auto& s : gShieldEntries) {
-				if (auto* want = ShieldWant(s); s.entry->baseEffect != want) {
-					out.shields.entries.emplace_back(&s, want);
+			// off: the game's next look at the ward's conditions (at once as a block begins or ends, else its own second) ends it or never raises it
+			for (std::size_t i = 0; i < gShieldGlobals.size(); ++i) {
+				const float on = ShieldWardOn(kShieldRows[i]) ? 1.0f : 0.0f;
+				if (auto* global = gShieldGlobals[i]; global && global->value != on) {
+					global->value = on;
+					++c.shield;
 				}
 			}
 			if (gLightsGlobal) {
@@ -1758,6 +1716,9 @@ namespace Plugin
 					for (auto& call : gSwapDeferred) {
 						call.tries = 0;
 					}
+					if (!gSwapDeferred.empty()) {
+						(void)QueueArtCheck("as a loading screen closed on a hand an equip of ours left empty");
+					}
 				} else {
 					gSwapDeferred.clear();
 				}
@@ -1798,82 +1759,96 @@ namespace Plugin
 			return dispelled;
 		}
 
-		// An apply's shield moves, no lock held. The switched entries' live effects are taken off BEFORE the switch (each ends
-		// on the base it started on), abilities given back after it; a shield whose enchantment ward came back ON, and a Legacy
-		// shield whose enchantment moved (the Crusader switch), is put through the game's own equip step on everyone wearing it
-		// (measured on an NPC wearing Spellbreaker: on again left him without his ward until the shield was equipped
-		// again) - a worn Legacy shield first loses what its old enchantment gave
-		void MoveShieldWards(const ShieldMoves& a_moves)
+		// the game's own equip step for a worn shield, as it puts it on: gives what its enchantment now holds
+		std::size_t GiveAgain(RE::Actor* a_actor, const RE::TESObjectARMO* a_shield)
 		{
-			if (a_moves.entries.empty() && a_moves.crusader.empty()) {
-				return;
-			}
-			std::vector<const ShieldEntry*> switched;
-			for (const auto& [s, want] : a_moves.entries) {
-				switched.push_back(s);
-			}
-			auto refresh = TakeShieldEffects(switched);
-			{
-				std::scoped_lock l{ gLock };
-				for (const auto& [s, want] : a_moves.entries) {
-					s->entry->baseEffect = want;
-				}
-			}
-			std::size_t givenBack = 0;
-			for (const auto& [actor, spell] : refresh.giveBack) {
-				givenBack += actor->AddSpell(spell) ? 1 : 0;
-			}
-			std::unordered_set<const RE::MagicItem*> backOn;
-			for (const auto& [s, want] : a_moves.entries) {
-				if (!s->ability && want == s->ward) {
-					backOn.insert(s->carrier);
-				}
-			}
-			const std::unordered_map<const RE::TESObjectARMO*, RE::EnchantmentItem*> moved(a_moves.crusader.begin(), a_moves.crusader.end());
-			const auto                                                               again = [&](const RE::TESObjectARMO* a_armo) {
-				return moved.contains(a_armo) || (a_armo->formEnchanting && backOn.contains(a_armo->formEnchanting));
-			};
-			std::size_t reapplied = 0, crusaderTaken = 0;
-			for (auto* actor : backOn.empty() && moved.empty() ? std::vector<RE::Actor*>{} : ShieldActors()) {
-				// unless another armor shares one of those enchantments (FindWards warns), only an actor wearing such a shield needs
-				// its inventory read
-				const auto* shield = actor->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kShield);
-				if (const auto m = shield ? moved.find(shield) : moved.end(); m != moved.end()) {
-					crusaderTaken += DispelFrom(actor, m->second, shield);
-				}
-				if (!gSharedEnchant && (!shield || !again(shield))) {
+			std::size_t given = 0;
+			for (auto& [obj, item] : a_actor->GetInventory()) {
+				auto* armo = obj ? obj->As<RE::TESObjectARMO>() : nullptr;
+				auto* entry = item.second.get();
+				if (armo != a_shield || !entry || !entry->extraLists) {
 					continue;
 				}
-				for (auto& [obj, item] : actor->GetInventory()) {
-					auto* armo = obj ? obj->As<RE::TESObjectARMO>() : nullptr;
-					auto* entry = item.second.get();
-					if (!armo || !again(armo) || !entry || !entry->extraLists) {
-						continue;
-					}
-					for (auto* xl : *entry->extraLists) {
-						if (xl && (xl->HasType<RE::ExtraWorn>() || xl->HasType<RE::ExtraWornLeft>())) {
-							actor->UpdateArmorAbility(armo, xl);
-							++reapplied;
-						}
+				for (auto* xl : *entry->extraLists) {
+					if (xl && (xl->HasType<RE::ExtraWorn>() || xl->HasType<RE::ExtraWornLeft>())) {
+						a_actor->UpdateArmorAbility(armo, xl);
+						++given;
 					}
 				}
 			}
-			const auto pick = [](std::size_t a_row) {
-				const auto d = ShieldDomeOf(a_row);
-				return d == ShieldDome::kOff ? "off" : d == ShieldDome::k360 ? "360 dome" :
-				                                                               "normal dome";
-			};
-			SKSE::log::info(
-				"shield wards: {} entr(ies) switched (Spellbreaker {}, Crusader {}, Reman {}); {} enchantment effect(s) dispelled, {} of {} "
-				"ability(ies) given back; {} Legacy Crusader shield(s) moved, {} effect(s) of their old enchantment taken; {} worn shield(s) "
-				"given their ward again",
-				switched.size(), pick(kShieldRows[0]), pick(kShieldRows[1]), pick(kShieldRows[2]), refresh.dispelled, givenBack,
-				refresh.giveBack.size(), moved.size(), crusaderTaken, reapplied);
+			return given;
+		}
+
+		// the Legacy shields whose enchantment moved (the Crusader switch), no lock held: each one worn loses what its old enchantment gave
+		// and gets what the new one gives (measured on an NPC: without it he had no ward until the shield was equipped again)
+		void MoveCrusaderShields(const CrusaderMoves& a_moves)
+		{
+			if (a_moves.empty()) {
+				return;
+			}
+			const std::unordered_map<const RE::TESObjectARMO*, RE::EnchantmentItem*> moved(a_moves.begin(), a_moves.end());
+			std::size_t                                                              given = 0, taken = 0;
+			for (auto* actor : ShieldActors()) {
+				const auto* shield = actor->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kShield);
+				if (const auto m = shield ? moved.find(shield) : moved.end(); m != moved.end()) {
+					taken += DispelFrom(actor, m->second, shield);
+					given += GiveAgain(actor, shield);
+				}
+			}
+			SKSE::log::info("Legacy Crusader shields: {} moved to the enchantment the switch gives them, {} effect(s) of the old one taken, {} worn shield(s) given theirs again",
+				moved.size(), taken, given);
+		}
+
+		// a save just loaded: a worn Legacy shield's ward is the save's, and that save may have been made with the switch the other way. One
+		// whose effects are the other enchantment's loses them and gets its own again; a shield whose effects fit is left alone
+		void SettleCrusaderShields()
+		{
+			std::vector<std::pair<RE::TESObjectARMO*, RE::EnchantmentItem*>> shields;
+			RE::EnchantmentItem*                                             ward = nullptr;
+			{
+				std::scoped_lock l{ gLock };
+				shields = gShields;
+				ward = gCrusaderEnch;
+			}
+			if (shields.empty() || !ward) {
+				return;
+			}
+			std::size_t settled = 0;
+			for (auto* actor : ShieldActors()) {
+				const auto* worn = actor->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kShield);
+				const auto  it = std::ranges::find(shields, worn, [](const auto& a_s) -> const RE::TESObjectARMO* { return a_s.first; });
+				auto*       list = worn && it != shields.end() ? actor->AsMagicTarget()->GetActiveEffectList() : nullptr;
+				if (!list) {
+					continue;
+				}
+				const auto* now = worn->formEnchanting;
+				const auto* other = now == ward ? it->second : ward;
+				const auto  gives = [&](const RE::EnchantmentItem* a_ench) {
+					return a_ench && std::any_of(list->begin(), list->end(), [&](const RE::ActiveEffect* a_e) {
+						return a_e && a_e->spell == a_ench && (a_e->source == worn || !a_e->source) && a_e->flags.none(RE::ActiveEffect::Flag::kDispelled);
+					});
+				};
+				if (other != now && gives(other)) {
+					(void)DispelFrom(actor, other, worn);
+				} else if (!now || gives(now)) {
+					continue;
+				}
+				(void)GiveAgain(actor, worn);
+				++settled;
+			}
+			if (settled) {
+				SKSE::log::info("Legacy Crusader shields: {} worn one(s) of this save follow the switch as it is now", settled);
+			}
 		}
 	}
 
-	void ApplyAll(const char* a_why)
+	bool ApplyAll(const char* a_why)
 	{
+		// DevBench is there before the data is: an apply then would close the models' first look before any art is made
+		if (!gWardsFound.load(std::memory_order_acquire)) {
+			SKSE::log::info("apply ({}): the wards are not found yet - the data load applies everything", a_why ? a_why : "?");
+			return false;
+		}
 		Applied done;
 		{
 			std::scoped_lock l{ gLock };
@@ -1885,10 +1860,16 @@ namespace Plugin
 		{
 			std::scoped_lock l{ gLock };
 			done.hands = HandsAfterColors(done.why, std::move(done.castChanged));
+			gHandsUnseen = false;
 		}
 		// the hands picked above hold entries taken from the waiting list: nothing between here and AfterSend may throw past them
 		// each step its own guard: a failed shield move or log line never keeps the art-change notice from the listeners
-		Guarded("apply's shields", [&]() { MoveShieldWards(done.shields); });
+		Guarded("apply's shields", [&]() {
+			MoveCrusaderShields(done.crusader);
+			if (done.why == kWhyGameLoaded) {
+				SettleCrusaderShields();
+			}
+		});
 		Guarded("apply's art-change notice", [&]() {
 			if (auto* messaging = done.artChanged ? SKSE::GetMessagingInterface() : nullptr) {
 				messaging->Dispatch(kArtChanged, nullptr, 0, nullptr);
@@ -1917,6 +1898,7 @@ namespace Plugin
 			QueueRefill();
 		}
 		WardsApplied(done.why.c_str(), done.targets, done.dressed);
+		return true;
 	}
 
 	void CheckUnlock(const char* a_why)
@@ -2164,8 +2146,10 @@ namespace Plugin
 		}
 		auto shieldWards = json::array();
 		for (const auto& s : gShieldEntries) {
+			// what the ward's condition asks in the game, which the menu's pick reaches only with the next apply
+			const auto* global = s.switched ? gShieldGlobals[static_cast<std::size_t>(std::ranges::find(kShieldRows, s.row) - kShieldRows.begin())] : nullptr;
 			shieldWards.push_back({ { "row", std::string(kTokens[s.row]) }, { "carrier", Where(s.carrier) }, { "ability", s.ability }, { "ward", Where(s.ward) },
-				{ "on", ShieldWardOn(s.row) }, { "dome", static_cast<int>(ShieldDomeOf(s.row)) }, { "raisesWard", s.entry->baseEffect == s.ward } });
+				{ "on", ShieldWardOn(s.row) }, { "dome", static_cast<int>(ShieldDomeOf(s.row)) }, { "raisesWard", !global || global->value != 0.0f } });
 		}
 		return { { "found", gTargets.size() }, { "dressed", gDressed }, { "leftAlone", gSkipped }, { "lastApply", gLastApply },
 			{ "looks", std::ranges::count_if(gArt, [](const Art& a) { return a.hand != nullptr; }) }, { "flashTemplate", gFlashTemplate },
@@ -2270,6 +2254,10 @@ namespace Plugin
 				}
 				for (const auto id : actors) {
 					if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(id)) {
+						// a 360 unlock perk a script gave her since the last look: read first, so her shield's ward starts in the right dome
+						if (actor->IsPlayerRef()) {
+							CheckUnlock(kWhyUnlock);
+						}
 						RecheckShieldWards(*actor);
 					}
 				}

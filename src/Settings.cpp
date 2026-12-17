@@ -99,7 +99,7 @@ namespace Plugin
 	// Any thread (the menu queues it onto the main thread; DevBench saves on its own). Written beside the file and moved over
 	// it, as RELight - Spell Addon and Illuminated save theirs: a crash or a full disk mid-write leaves the old file, never half
 	// of one. One save at a time, and each takes its snapshot inside that turn, so the last file written holds the newest settings
-	void SaveSettings()
+	bool SaveSettings()
 	{
 		static std::mutex writing;
 		std::scoped_lock  w{ writing };  // before the look: the save ahead of this one may have just found the file unread
@@ -108,7 +108,7 @@ namespace Plugin
 			if (!told.exchange(true)) {
 				SKSE::log::warn("settings: not saved - {} has not been read whole this session", kPath);
 			}
-			return;
+			return false;
 		}
 		std::ostringstream out;
 		{
@@ -123,6 +123,7 @@ namespace Plugin
 		} else if (cause != 0) {
 			SKSE::log::warn("settings: {} could not be written ({})", kPath, SettingsFile::Cause(cause));
 		}
+		return cause == 0;
 	}
 
 	namespace
