@@ -269,13 +269,9 @@ namespace Plugin
 			return a_key;
 		}
 
-		// saved here, before the reply (SaveSettings is safe on any thread), so a caller that reads DynamicWards.ini next reads
-		// the new value; the re-dress on the game's main thread
-		json ApplyAndRead(bool a_save)
+		// the re-dress on the game's main thread; the callers save before it, so one that reads DynamicWards.ini next reads the new value
+		json ApplyAndRead()
 		{
-			if (a_save) {
-				SaveSettings();
-			}
 			auto now = DevBenchGlue::OnMainThread([]() {
 				ApplyAll("devbench");
 				return StateNow();
@@ -309,7 +305,7 @@ namespace Plugin
 		{
 			const auto action = DevBenchGlue::Text(a_args, "action");
 			if (action == "apply") {
-				return ApplyAndRead(false);
+				return ApplyAndRead();
 			}
 			if (BadValue(a_args)) {
 				return DevBenchGlue::Refusal("value must be a finite number");
@@ -323,7 +319,8 @@ namespace Plugin
 				if (!SetOne(key, DevBenchGlue::Number(a_args, "value").value_or(0.0), DevBenchGlue::Text(a_args, "color"), saved)) {
 					return DevBenchGlue::Refusal("unknown setting or bad value for '" + key + "' (ladder and row:<Row> need color)", SettingNames());
 				}
-				auto out = ApplyAndRead(saved);
+				saved = saved && SaveSettings();  // what the file holds, not what was asked
+				auto out = ApplyAndRead();
 				out["setting"] = key;
 				out["saved"] = saved;
 				return out;
@@ -360,16 +357,14 @@ namespace Plugin
 					DevBenchGlue::Reply(a_sink, a_write, DevBenchGlue::Refusal("unknown setting", SettingNames()));
 					return;
 				}
-				if (saved) {
-					SaveSettings();  // before the reply, as ApplyAndRead
-				}
+				saved = saved && SaveSettings();  // before the reply
 				if (!Later("devbench setter", []() { ApplyAll("devbench"); })) {
 					auto refused = DevBenchGlue::NotQueued();
 					refused["saved"] = saved;  // the value is stored (and saved) - only its re-apply could not be queued
 					DevBenchGlue::Reply(a_sink, a_write, refused);
 					return;
 				}
-				DevBenchGlue::Reply(a_sink, a_write, json{ { "ok", true }, { "queued", true } });
+				DevBenchGlue::Reply(a_sink, a_write, json{ { "ok", true }, { "queued", true }, { "saved", saved } });
 			} catch (...) {
 				Refuse(a_sink, a_write);
 			}

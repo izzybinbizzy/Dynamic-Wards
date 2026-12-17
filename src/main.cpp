@@ -223,7 +223,15 @@ namespace
 		MakeArt();
 		ResolveFactions();
 		FindWards();
-		ApplyAll(kWhyDataLoaded);
+		gWardsFound.store(true, std::memory_order_release);
+		try {
+			ApplyAll(kWhyDataLoaded);
+		} catch (...) {
+			// the first apply paints the models before anything copies them: one that stopped part way is never finished later, while the
+			// loader threads copy them - the wards stay as they are this session
+			gWardsFound.store(false, std::memory_order_release);
+			throw;
+		}
 		StartDomeLights();
 		GameEvents::Register();
 		SKSE::log::info("{}", Translation::Load("DynamicWards"));
@@ -308,11 +316,13 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	// (34185 +0x407 is AE's alone), never VR
 	constexpr std::size_t kReLightBytes = 3 * 14;
 	constexpr std::size_t kReLightBytesSE = 2 * 14;
+	constexpr std::size_t kStoreBytes = 14;  // a stored body's note (DomeLights.cpp BodyStored), only on the games whose call was read
 	const bool            ae1170 = !REL::Module::IsVR() && REL::Module::get().version() == REL::Version{ 1, 6, 1170, 0 };
 	info.trampoline = true;
-	info.trampolineSize = ae1170 ? kHandArtBytes + kLightTaskBytes + kReLightBytes : REL::Module::IsVR() ? kHandArtBytes :
-	                                                                             REL::Module::IsAE()     ? kHandArtBytes + kReLightBytes :
-	                                                                                                       kHandArtBytes + kReLightBytesSE;
+	info.trampolineSize = ae1170              ? kHandArtBytes + kLightTaskBytes + kReLightBytes + kStoreBytes :
+	                      REL::Module::IsVR() ? kHandArtBytes :
+	                      REL::Module::IsAE() ? kHandArtBytes + kReLightBytes + kStoreBytes :
+	                                            kHandArtBytes + kReLightBytesSE + kStoreBytes;
 	SKSE::Init(a_skse, info);
 	if (!RuntimeGuard::RightGame("Dynamic Wards", "Dynamic Wards", "Dynamic Wards - VR")) {
 		return true;

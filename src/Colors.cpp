@@ -227,18 +227,27 @@ namespace Plugin
 			return LightingPick() == Lighting::kShaders && GoldHue(a_c);
 		}
 
-		RE::NiSourceTexture* GoldVapourTexture()
+		// main thread, gLock not held: a texture load may wait on the loader threads, and one of those may be waiting for gLock to paint a
+		// copy. Once, at the first apply in which a ward wears such a color
+		void LoadGoldVapour()
 		{
-			if (!gGoldVapourTried) {
-				gGoldVapourTried = true;
-				RE::NiPointer<RE::NiTexture> t;
-				RE::BSShaderManager::GetTexture(kGoldVapour, true, t, false);
-				gGoldVapour.reset(t ? netimmerse_cast<RE::NiSourceTexture*>(t.get()) : nullptr);
-				if (!gGoldVapour) {
-					gLastProblem = std::format("{} is missing - gold and orange domes keep the palette layer", kGoldVapour);
+			{
+				std::scoped_lock l{ gLock };
+				if (gGoldVapourTried || std::ranges::none_of(std::views::iota(std::size_t{ 0 }, kSlots), [](std::size_t a_i) {
+						const auto c = SlotColor(a_i);
+						return c && GoldVapour(*c);
+					})) {
+					return;
 				}
 			}
-			return gGoldVapour.get();
+			RE::NiPointer<RE::NiTexture> t;
+			RE::BSShaderManager::GetTexture(kGoldVapour, true, t, false);
+			std::scoped_lock l{ gLock };
+			gGoldVapourTried = true;
+			gGoldVapour.reset(t ? netimmerse_cast<RE::NiSourceTexture*>(t.get()) : nullptr);
+			if (!gGoldVapour) {
+				gLastProblem = std::format("{} is missing - gold and orange domes keep the palette layer", kGoldVapour);
+			}
 		}
 
 		Source& LoadSource(const std::string& a_stem)
@@ -647,7 +656,7 @@ namespace Plugin
 		Look LookOf(const Setting& a_s)
 		{
 			return { a_s.c, a_s.brightness / 100.0f, a_s.opacity / 100.0f, 1.0f - a_s.transparency / 100.0f, a_s.castingGlow / 100.0f, a_s.kept,
-				SpriteRgb(a_s.c, gTuning.spriteSat), GoldVapour(a_s.c) && GoldVapourTexture(), a_s.lighting };
+				SpriteRgb(a_s.c, gTuning.spriteSat), GoldVapour(a_s.c) && gGoldVapour, a_s.lighting };
 		}
 
 		// two palette paths on one texture object: the engine's stand-in for a missing file (a partial install), never recolored
@@ -1244,11 +1253,12 @@ namespace Plugin
 	{
 		WakeLights();  // the lights take the new look, and the palettes it retires are given back by a later round
 		ArcBarStale();
-		const int        opacity = Opacity();
-		const int        transparency = Has360Ward() ? Transparency() : 0;  // the menu greys it out otherwise
-		const int        brightness = Brightness();
-		const int        castingGlow = CastingGlow();
-		bool             changed = false;
+		const int opacity = Opacity();
+		const int transparency = Has360Ward() ? Transparency() : 0;  // the menu greys it out otherwise
+		const int brightness = Brightness();
+		const int castingGlow = CastingGlow();
+		bool      changed = false;
+		LoadGoldVapour();
 		std::unique_lock l{ gLock };
 		Bury();
 		const auto swaps = gSwaps, fails = gSwapFails, edits = gEdits;  // the log counts this call

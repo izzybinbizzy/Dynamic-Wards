@@ -390,9 +390,18 @@ namespace Plugin
 			if (REL::Module::IsVR() || !REX::W32::GetModuleHandleA("ReLight.dll")) {
 				return;
 			}
+			const auto  game = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(17208, 17610) }.address();
 			std::size_t hooked = 0;
 			const auto  wrap = [&](std::uintptr_t a_site, auto& a_next, auto a_thunk) {
 				if (*reinterpret_cast<const std::uint8_t*>(a_site) != 0xE8) {
+					return;
+				}
+				// the game's own light function, or a hook of it outside the exe (RE::Light's): a call to anything else of the game's is not the
+				// one that was read
+				std::int32_t rel = 0;
+				std::memcpy(&rel, reinterpret_cast<const void*>(a_site + 1), sizeof(rel));
+				const auto to = a_site + 5 + static_cast<std::uintptr_t>(static_cast<std::intptr_t>(rel));
+				if (const auto text = REL::Module::get().segment(REL::Segment::textx); to != game && to >= text.address() && to < text.address() + text.size()) {
 					return;
 				}
 				// trampoline sites: 3
