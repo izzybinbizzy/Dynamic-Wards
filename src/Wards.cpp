@@ -2145,8 +2145,10 @@ namespace Plugin
 		}
 		auto shieldWards = json::array();
 		for (const auto& s : gShieldEntries) {
+			// what the ward's condition asks in the game, which the menu's pick reaches only with the next apply
+			const auto* global = s.switched ? gShieldGlobals[static_cast<std::size_t>(std::ranges::find(kShieldRows, s.row) - kShieldRows.begin())] : nullptr;
 			shieldWards.push_back({ { "row", std::string(kTokens[s.row]) }, { "carrier", Where(s.carrier) }, { "ability", s.ability }, { "ward", Where(s.ward) },
-				{ "on", ShieldWardOn(s.row) }, { "dome", static_cast<int>(ShieldDomeOf(s.row)) }, { "raisesWard", !s.switched || ShieldWardOn(s.row) } });
+				{ "on", ShieldWardOn(s.row) }, { "dome", static_cast<int>(ShieldDomeOf(s.row)) }, { "raisesWard", !global || global->value != 0.0f } });
 		}
 		return { { "found", gTargets.size() }, { "dressed", gDressed }, { "leftAlone", gSkipped }, { "lastApply", gLastApply },
 			{ "looks", std::ranges::count_if(gArt, [](const Art& a) { return a.hand != nullptr; }) }, { "flashTemplate", gFlashTemplate },
