@@ -1086,13 +1086,13 @@ namespace Plugin
 			}
 			DarkOf(RE::TESForm::LookupByEditorID<RE::TESObjectLIGH>("MagicLightFireInHand"));
 			gRunesWardGlows.clear();
-			// by record, and by name where a patch gave Strange Runes other form ids
+			// by name first: where a patch made Strange Runes a light plugin, these ids run past its range into another mod's records
 			constexpr std::array<std::pair<RE::FormID, const char*>, 4> kGlows{ { { 0x0F14B9, "po3_RUNE_WardBlueDummy" }, { 0x0FB6C5, "po3_RUNE_WardAmberDummy" },
 				{ 0x1BBD74, "po3_RUNE_WardBlueDummyFF" }, { 0x1BBD73, "po3_RUNE_WardAmberDummyFF" } } };
 			for (const auto& [id, name] : kGlows) {
-				auto* effect = dh ? dh->LookupForm<RE::EffectSetting>(id, "StrangeRunes.esp") : nullptr;
-				if (!effect || effect->GetArchetype() != RE::EffectSetting::Archetype::kLight) {
-					effect = RE::TESForm::LookupByEditorID<RE::EffectSetting>(name);
+				auto* effect = RE::TESForm::LookupByEditorID<RE::EffectSetting>(name);
+				if (!effect && dh && !dh->LookupLoadedLightModByName("StrangeRunes.esp")) {
+					effect = dh->LookupForm<RE::EffectSetting>(id, "StrangeRunes.esp");
 				}
 				auto* form = effect && effect->GetArchetype() == RE::EffectSetting::Archetype::kLight ? effect->data.associatedForm : nullptr;
 				if (auto* light = form ? form->As<RE::TESObjectLIGH>() : nullptr; light && DarkOf(light)) {
