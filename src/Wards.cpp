@@ -346,6 +346,15 @@ namespace Plugin
 		// menu sets a light only on a ward effect that has one, so its next pick still lands, and the art check notes it (gLock)
 		std::unordered_map<const RE::TESObjectLIGH*, RE::TESObjectLIGH*> gDark;
 
+		// Strange Runes' second light on every cast ward: a Light effect of its own on the caster, blue or amber whatever the ward's color,
+		// up half a second before our dome's light and a moment after it. It wears its light's dark copy while Ward light is on (gLock)
+		struct RunesWardGlow
+		{
+			RE::EffectSetting* effect{ nullptr };
+			RE::TESObjectLIGH* light{ nullptr };  // the one it loaded with
+		};
+		std::vector<RunesWardGlow> gRunesWardGlows;
+
 		// the Other mods' wards list, made once on the main thread when the wards are found (the menu draws on the render thread; gLock)
 		std::vector<WardMod> gWardMods;
 		std::vector<WardMod> ReadWardMods();
@@ -1076,7 +1085,21 @@ namespace Plugin
 				}
 			}
 			DarkOf(RE::TESForm::LookupByEditorID<RE::TESObjectLIGH>("MagicLightFireInHand"));
-			SKSE::log::info("wards: {} dark copies of Strange Runes' ward lights made", gDark.size());
+			gRunesWardGlows.clear();
+			// by record, and by name where a patch gave Strange Runes other form ids
+			constexpr std::array<std::pair<RE::FormID, const char*>, 4> kGlows{ { { 0x0F14B9, "po3_RUNE_WardBlueDummy" }, { 0x0FB6C5, "po3_RUNE_WardAmberDummy" },
+				{ 0x1BBD74, "po3_RUNE_WardBlueDummyFF" }, { 0x1BBD73, "po3_RUNE_WardAmberDummyFF" } } };
+			for (const auto& [id, name] : kGlows) {
+				auto* effect = dh ? dh->LookupForm<RE::EffectSetting>(id, "StrangeRunes.esp") : nullptr;
+				if (!effect || effect->GetArchetype() != RE::EffectSetting::Archetype::kLight) {
+					effect = RE::TESForm::LookupByEditorID<RE::EffectSetting>(name);
+				}
+				auto* form = effect && effect->GetArchetype() == RE::EffectSetting::Archetype::kLight ? effect->data.associatedForm : nullptr;
+				if (auto* light = form ? form->As<RE::TESObjectLIGH>() : nullptr; light && DarkOf(light)) {
+					gRunesWardGlows.push_back({ effect, light });
+				}
+			}
+			SKSE::log::info("wards: {} dark copies of Strange Runes' ward lights made, {} ward glow effects of its own found", gDark.size(), gRunesWardGlows.size());
 		}
 		gShieldEntries = std::move(entries);
 		gTargets = std::move(found);
@@ -1522,6 +1545,13 @@ namespace Plugin
 					}
 				}
 				if (slot != before) {
+					++c.light;
+				}
+			}
+			for (const auto& g : gRunesWardGlows) {
+				RE::TESForm* const want = light ? DarkOf(g.light) : g.light;
+				if (g.effect->data.associatedForm != want) {
+					g.effect->data.associatedForm = want;
 					++c.light;
 				}
 			}

@@ -880,8 +880,11 @@ namespace Plugin
 				const auto*  code = reinterpret_cast<const std::uint8_t*>(site);
 				std::int32_t rel = 0;
 				std::memcpy(&rel, code + 1, sizeof(rel));
-				if (code[0] != 0xE8 || site + 5 + static_cast<std::intptr_t>(rel) != event) {
-					SKSE::log::warn("bodies: the store call is not as read (another hook there?) - an actor who walks in with his hands out is lit at his next event");
+				// the game's own event, or another plugin's hook of it outside the exe (Creatures hooks this call too), which write_call chains to
+				const auto to = site + 5 + static_cast<std::uintptr_t>(static_cast<std::intptr_t>(rel));
+				const auto text = REL::Module::get().segment(REL::Segment::textx);
+				if (code[0] != 0xE8 || (to != event && to >= text.address() && to < text.address() + text.size())) {
+					SKSE::log::warn("bodies: the store call is not as read - an actor who walks in with his hands out is lit at his next event");
 					return;
 				}
 				func = SKSE::GetTrampoline().write_call<5>(site, thunk);

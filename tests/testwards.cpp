@@ -9,6 +9,7 @@
 #include "Po3TweaksChecks.h"
 #include "SettingsFileChecks.h"
 #include "SettingsText.h"
+#include "TranslationText.h"
 #include "WardMath.h"
 
 #include <algorithm>
@@ -42,7 +43,7 @@ namespace
 #define CHECK(x) Check((x), #x, __LINE__)
 
 	// the fewest checks a whole run makes (raise it when checks are added; lower it only when checks are removed on purpose)
-	constexpr int kFloor = 300 + 8 + 8 + 3 + 3 + 3 + 7 + 4 + 1 + AdvancedSettingsChecks::kCount + AdvancedSettingsChecks::kTableCount +
+	constexpr int kFloor = 301 + 8 + 8 + 3 + 3 + 3 + 7 + 4 + 1 + AdvancedSettingsChecks::kCount + AdvancedSettingsChecks::kTableCount +
 	                       AdvancedSettingsChecks::kShippedCount + Po3TweaksChecks::kCount + SettingsFileChecks::kCount;
 
 	using namespace Plugin;
@@ -559,9 +560,9 @@ namespace
 		CHECK(Near(CutoffFor(0.5f, 133.0f, 2.0f) * 2.0f, CutoffFor(1.0f, 133.0f, 2.0f), 0.0001f));
 		// Light Limit Fix's words: inverse square carries its flag and the cutoff's bits; linear only Initialised, no cutoff, never a record
 		const auto isl = LlfWords(true, 0.5f);
-		CHECK(isl[0] == (kIslFlag | kIslInitialised) && isl[1] == std::bit_cast<std::uint32_t>(0.5f) && isl[2] == 0u);
+		CHECK(isl[0] == (kIslFlag | kIslInitialised | kIslLinear) && isl[1] == std::bit_cast<std::uint32_t>(0.5f) && isl[2] == 0u);
 		const auto linear = LlfWords(false, 0.5f);
-		CHECK(linear[0] == kIslInitialised && linear[1] == 0u && linear[2] == 0u);
+		CHECK(linear[0] == (kIslInitialised | kIslLinear) && linear[1] == 0u && linear[2] == 0u);
 		CHECK((linear[0] & ((1u << 0) | (1u << 1) | (1u << 9))) == 0u);  // never portal-strict, shadow or Disabled
 		// sRGB -> linear: the ends hold, the knee and a mid value (0.5 -> 0.2140)
 		CHECK(ToLinear(0.0f) == 0.0f);
@@ -851,6 +852,8 @@ int main()
 		std::printf("FAIL: %d groups ran, %d are named\n", gTestGroups, kTestGroups);
 	}
 
+	// a menu name stays one level whatever slashes and backslashes its translation brings
+	CHECK(TranslationText::MenuName("Configs", "A/B") == "A\\/B" && TranslationText::MenuName("Configs", "A\\/B") == "A\\\\\\/B");
 	Po3TweaksChecks::Run(Check);     // powerofthree's Tweaks: a form key's two spellings, its ini switch, the verdict, both paths
 	SettingsFileChecks::Run(Check);  // a settings file there but unreadable is never "no file"
 	std::printf("%d passed, %d failed\n", gPassed, gFailed);
