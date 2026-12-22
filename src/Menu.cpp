@@ -54,7 +54,7 @@ namespace Plugin
 
 		constexpr const char* kRowLabel[] = { TR_MARK("Lesser ward"), TR_MARK("Steadfast ward"), TR_MARK("Greater ward"),
 			TR_MARK("Expert ward"), TR_MARK("Master ward"), TR_MARK("Spellbreaker"), TR_MARK("Shield of the Crusader"),
-			TR_MARK("Visage of Reman"), TR_MARK("Vampire ward") };
+			TR_MARK("Shield of Reman Cyrodiil"), TR_MARK("Vampire ward") };
 		static_assert(std::size(kRowLabel) == kRows);
 
 		// the other casters' looks on their pages, kLookTokens' order; a faction's hover says who is in it
@@ -65,8 +65,8 @@ namespace Plugin
 			TR_MARK("Draugr"), TR_MARK("Bandits"), TR_MARK("Hostile Mages") };
 		static_assert(std::size(kLookLabel) == kLooks);
 		constexpr const char* kLookTip[] = { TR_MARK("Every follower, always - whatever the follower's group."),
-			TR_MARK("Casters in combat with the player, unless the Factions page picks a look for their group."),
-			TR_MARK("Casters who neither follow nor fight the player, unless the Factions page picks a look for their group."),
+			TR_MARK("Casters in combat with the player, unless Factions below picks a look for their group."),
+			TR_MARK("Casters who neither follow nor fight the player, unless Factions below picks a look for their group."),
 			TR_MARK("The College's mages: Colette, Drevis, Arniel, Brelyna and the rest."),
 			TR_MARK("Thalmor Justiciars, the embassy's agents and the Thalmor wizards on the roads."),
 			TR_MARK("The Emperor's agents and their battlemages."), TR_MARK("The Vigilants and their commanders."),
@@ -363,7 +363,7 @@ namespace Plugin
 				Changed();
 			}
 			MenuStyle::ItemTip(
-				T("How many color steps the ranks get; 4 or 5 give Expert and Master wards their own."));
+				T("How many color steps the ranks get: 5 gives every rank its own; with fewer, the highest ranks share the last one."));
 			SameLine();
 			SettingToggle(T("Reverse the ladder"), LadderReversed, SetLadderReversed,
 				T("Off: Lesser wards are white and the strongest take the color. On: the other way round."));
@@ -432,7 +432,7 @@ namespace Plugin
 		// Enemies or Neutral look). The ward follows a color drag live; saved when let go
 		void LookRow(std::size_t a_look, std::optional<Color>& a_held)
 		{
-			PushID(static_cast<int>(a_look));
+			PushID(static_cast<int>(kRows + a_look));  // after the wards' ids: both lists stand in one window, and a shared id drags both bars
 			const auto  pick = LookOf(a_look);
 			const char* modes[] = { T("Player's look"), T("Own color"), StrangeWardsInstalled() ? T("Vanilla (Strange Wards)") : T("Vanilla"), T("Default") };
 			int         mode = static_cast<int>(pick.mode);
@@ -612,11 +612,10 @@ namespace Plugin
 				Header(Icon::kShield, T("Dome"));
 				TextColored(kMuted, "%s", T("The 360 dome needs 360 Ward Universal Patch SKSE as well as 360 Ward."));
 			} else if (Missing360Meshes()) {
-				// 360 Ward and its patch are there, but our 360 domes are not: the installer puts them in only when 360 Ward is in
-				// the load order, so the pick would change nothing (the outside review) - say how to get them instead
+				// 360 Ward and its patch are there, but our 360 domes are not, so the pick would change nothing: say how to get them
 				Header(Icon::kShield, T("Dome"));
 				TextColored(kMuted, "%s",
-					T("The 360 dome's files are missing; install Dynamic Wards again with 360 Ward loaded."));
+					T("The 360 dome's files are missing; install Dynamic Wards again."));
 			}
 
 			Header(Icon::kEye, T("Look"));
@@ -629,7 +628,8 @@ namespace Plugin
 				T("How clear the dome is to see through: the cloudy fill facing the camera thins out, the colored rim stays."));
 			EndDisabled();
 			if (!has360) {
-				TextColored(kMuted, "%s", Missing360Meshes() ? T("Needs the 360 dome's files (install Dynamic Wards again).") : T("Needs 360 Ward."));
+				TextColored(kMuted, "%s", Missing360Meshes() ? T("Needs the 360 dome's files (install Dynamic Wards again).") : Missing360Patch() ? T("Needs 360 Ward Universal Patch SKSE.") :
+																																					T("Needs 360 Ward."));
 			}
 
 			// Hand Brightness is the old Casting glow: the ini key stays CastingGlow so saved settings carry over

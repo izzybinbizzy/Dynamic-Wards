@@ -342,8 +342,8 @@ namespace Plugin
 					}
 				}
 			} else if (SameText(section, "LeaveAlone")) {
-				if (number && v != 0) {
-					SetLeftAloneIn(a_out, key, true);
+				if (number) {
+					SetLeftAloneIn(a_out, key, v != 0);  // the last line read stands
 				}
 			} else if (SameText(section, "Others")) {
 				if (const auto look = LookOfToken(key); look < kLooks) {

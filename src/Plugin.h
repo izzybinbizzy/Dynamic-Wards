@@ -66,7 +66,7 @@ namespace Plugin
 	void                                                    CheckUnlock(const char* a_why);  // re-reads the player's skill or perk; re-applies when it changed
 	bool                                                    Has360Ward();                    // the 360 dome can be worn: 360 Ward.esp loaded, 360 Ward Universal Patch SKSE present AND our 360 domes installed
 	bool                                                    Missing360Patch();               // 360 Ward.esp loaded, its Universal Patch not
-	bool                                                    Missing360Meshes();              // 360 Ward and its patch loaded, but our 360 domes not installed (the installer puts them in only with 360 Ward.esp in the plugin list)
+	bool                                                    Missing360Meshes();              // 360 Ward and its patch loaded, but our 360 domes not installed
 	bool                                                    Unlocked360();
 	bool                                                    CrusaderAvailable();
 	bool                                                    ShieldFound(std::size_t a_row);  // a shield in this load order raises that row's ward

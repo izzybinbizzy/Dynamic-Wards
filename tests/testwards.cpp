@@ -43,7 +43,7 @@ namespace
 #define CHECK(x) Check((x), #x, __LINE__)
 
 	// the fewest checks a whole run makes (raise it when checks are added; lower it only when checks are removed on purpose)
-	constexpr int kFloor = 301 + 8 + 8 + 3 + 3 + 3 + 7 + 4 + 1 + AdvancedSettingsChecks::kCount + AdvancedSettingsChecks::kTableCount +
+	constexpr int kFloor = 303 + 8 + 8 + 3 + 3 + 3 + 7 + 4 + 1 + AdvancedSettingsChecks::kCount + AdvancedSettingsChecks::kTableCount +
 	                       AdvancedSettingsChecks::kShippedCount + Po3TweaksChecks::kCount + SettingsFileChecks::kCount;
 
 	using namespace Plugin;
@@ -512,6 +512,8 @@ namespace
 		Normalize(laSet);
 		CHECK((laSet.leaveAlone == std::vector<std::string>{ "New.esp", "Zed Wards.esp" }));
 		CHECK(Read("[Settings]\nZed.esp=1\n").leaveAlone.empty());  // a key under another section is no tick
+		CHECK(Read("[LeaveAlone]\nZed.esp=1\nzed.ESP=0\n").leaveAlone.empty());
+		CHECK((Read("[LeaveAlone]\nZed.esp=0\nZed.esp=1\n").leaveAlone == std::vector<std::string>{ "Zed.esp" }));
 
 		// what a row wears
 		SettingsValues s;

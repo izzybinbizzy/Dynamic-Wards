@@ -1452,7 +1452,8 @@ namespace Plugin
 			bool                                         light = false, use360 = false, unlocked = false;
 		};
 
-		// gLock held: Strange Runes' ward glows dark while Ward light is on, their own light else. -> how many changed
+		// gLock held: Strange Runes' ward glows dark while Ward light is on, their own light else. -> how many changed. Nothing in it can
+		// throw: a glow is in the list only once its dark copy is made (FindWards), so DarkOf only looks it up
 		std::size_t DressRunesGlows(bool a_light)
 		{
 			std::size_t changed = 0;
@@ -1481,8 +1482,7 @@ namespace Plugin
 			for (std::size_t r = 0; r < kRows; ++r) {
 				gRowArt[r] = ArtFor(r);
 			}
-			const bool light = WardLightOn();
-			gWardLight.store(light, std::memory_order_relaxed);
+			const bool                                   light = WardLightOn();
 			const bool                                   use360 = Can360() && Dome360();
 			Changes                                      c;
 			std::size_t                                  dressed = 0;
@@ -1565,6 +1565,9 @@ namespace Plugin
 					++c.light;
 				}
 			}
+			// these two with nothing between them that can throw: an apply that stops earlier leaves both as they were, so our hand light
+			// never goes out with Strange Runes' glow still dark
+			gWardLight.store(light, std::memory_order_relaxed);
 			c.light += DressRunesGlows(light);
 			PublishTheirs();
 			for (auto& [armo, own] : gShields) {
