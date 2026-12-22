@@ -559,6 +559,8 @@ namespace
 		// the cutoff follows the dimmed fade: half the fade, half the cutoff (inside the clamp)
 		CHECK(Near(CutoffFor(0.5f, 133.0f, 2.0f) * 2.0f, CutoffFor(1.0f, 133.0f, 2.0f), 0.0001f));
 		// Light Limit Fix's words: inverse square carries its flag and the cutoff's bits; linear only Initialised, no cutoff, never a record
+		// the shader mod's own bits, spelled out: 8 set up, 10 inverse square, 11 a color used as it is
+		static_assert(kIslInitialised == 0x100u && kIslFlag == 0x400u && kIslLinear == 0x800u);
 		const auto isl = LlfWords(true, 0.5f);
 		CHECK(isl[0] == (kIslFlag | kIslInitialised | kIslLinear) && isl[1] == std::bit_cast<std::uint32_t>(0.5f) && isl[2] == 0u);
 		const auto linear = LlfWords(false, 0.5f);
