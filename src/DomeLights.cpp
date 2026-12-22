@@ -713,7 +713,7 @@ namespace Plugin
 				if (domes || (!hands.empty() && (!gLit.empty() || gDomeWaiting))) {
 					ReadDomes(scene, lists, gone);
 				}
-				const bool on = WardLightOn();
+				const bool on = WardLightApplied();
 				if (all) {
 					TickHands(scene, on);
 				} else {

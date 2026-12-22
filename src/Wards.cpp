@@ -355,6 +355,7 @@ namespace Plugin
 		};
 		std::vector<RunesWardGlow> gRunesWardGlows;
 		bool                       gRunesGlowsOurs = false;  // our own ward lights run: before that, and after a load work that stopped, the glows stay as they are (gLock)
+		std::atomic_bool           gWardLight{ false };      // Ward light as the last apply put it on
 
 		// the Other mods' wards list, made once on the main thread when the wards are found (the menu draws on the render thread; gLock)
 		std::vector<WardMod> gWardMods;
@@ -1480,7 +1481,8 @@ namespace Plugin
 			for (std::size_t r = 0; r < kRows; ++r) {
 				gRowArt[r] = ArtFor(r);
 			}
-			const bool                                   light = WardLightOn();
+			const bool light = WardLightOn();
+			gWardLight.store(light, std::memory_order_relaxed);
 			const bool                                   use360 = Can360() && Dome360();
 			Changes                                      c;
 			std::size_t                                  dressed = 0;
@@ -1885,8 +1887,10 @@ namespace Plugin
 	{
 		std::scoped_lock l{ gLock };
 		gRunesGlowsOurs = true;
-		(void)DressRunesGlows(WardLightOn());
+		(void)DressRunesGlows(WardLightApplied());
 	}
+
+	bool WardLightApplied() noexcept { return gWardLight.load(std::memory_order_relaxed); }
 
 	bool ApplyAll(const char* a_why)
 	{
