@@ -25,15 +25,16 @@ namespace SceneTakeOff
 		auto&                     data = a_scene->GetRuntimeData();
 		const RE::BSSpinLockGuard guard(data.lightQueueLock);
 		const auto                is = [&](const auto& a_one) { return a_one.get() == a_bs.get(); };
-		// in the scene and in the add queue at once: filed again and not looked at yet. The game may empty its removal queue alone
-		// (106336, a body's 3D or equipment changing), and the entry left in the add queue would then bring the light back with no owner
-		if (std::ranges::any_of(data.activeLights, is) || std::ranges::any_of(data.activeShadowLights, is)) {
-			for (auto it = std::ranges::find_if(data.lightQueueAdd, is); it != data.lightQueueAdd.end(); it = std::ranges::find_if(data.lightQueueAdd, is)) {
-				data.lightQueueAdd.erase(it);
-			}
+		// new or filed again, and not looked at yet: the game may empty its removal queue alone (106336, a body's 3D or equipment
+		// changing), and an entry left in the add queue would then bring the light back with no owner
+		for (auto it = std::ranges::find_if(data.lightQueueAdd, is); it != data.lightQueueAdd.end(); it = std::ranges::find_if(data.lightQueueAdd, is)) {
+			data.lightQueueAdd.erase(it);
 		}
-		const bool queued = std::ranges::any_of(data.lightQueueAdd, is);
-		if (auto* light = a_bs->light.get(); light && !queued) {
+		if (std::ranges::any_of(data.lightQueueRemove, is)) {
+			return;
+		}
+		const bool active = std::ranges::any_of(data.activeLights, is) || std::ranges::any_of(data.activeShadowLights, is);
+		if (auto* light = a_bs->light.get(); light && active) {
 			a_scene->RemoveLight(light);
 		} else {
 			a_scene->RemoveLight(a_bs);
