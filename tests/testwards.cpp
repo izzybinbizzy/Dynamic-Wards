@@ -853,7 +853,8 @@ int main()
 	}
 
 	// a menu name stays one level whatever slashes and backslashes its translation brings
-	CHECK(TranslationText::MenuName("Configs", "A/B") == "A\\/B" && TranslationText::MenuName("Configs", "A\\/B") == "A\\\\\\/B");
+	CHECK(TranslationText::MenuName("Configs", "A/B") == "A\\/B" && TranslationText::MenuName("Configs", "A\\B") == "A\\B" && TranslationText::MenuName("Configs", "A\\/B") == "A\\\\/B");
+	CHECK(TranslationText::MenuName("Items/Spells", "A/B") == "A/B" && TranslationText::MenuName("Items/Spells", "A\\\\/B") == "Items/Spells" && TranslationText::MenuName("Items/Spells", "/B") == "Items/Spells" && TranslationText::MenuName("Items/Spells", "A/") == "Items/Spells");
 	Po3TweaksChecks::Run(Check);     // powerofthree's Tweaks: a form key's two spellings, its ini switch, the verdict, both paths
 	SettingsFileChecks::Run(Check);  // a settings file there but unreadable is never "no file"
 	std::printf("%d passed, %d failed\n", gPassed, gFailed);

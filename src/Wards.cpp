@@ -354,6 +354,7 @@ namespace Plugin
 			RE::TESObjectLIGH* light{ nullptr };  // the one it loaded with
 		};
 		std::vector<RunesWardGlow> gRunesWardGlows;
+		bool                       gRunesGlowsOurs = false;  // our own ward lights run: before that, and after a load work that stopped, the glows stay as they are (gLock)
 
 		// the Other mods' wards list, made once on the main thread when the wards are found (the menu draws on the render thread; gLock)
 		std::vector<WardMod> gWardMods;
@@ -1450,6 +1451,20 @@ namespace Plugin
 			bool                                         light = false, use360 = false, unlocked = false;
 		};
 
+		// gLock held: Strange Runes' ward glows dark while Ward light is on, their own light else. -> how many changed
+		std::size_t DressRunesGlows(bool a_light)
+		{
+			std::size_t changed = 0;
+			for (const auto& g : gRunesWardGlows) {
+				RE::TESForm* const want = a_light && gRunesGlowsOurs ? DarkOf(g.light) : g.light;
+				if (g.effect->data.associatedForm != want) {
+					g.effect->data.associatedForm = want;
+					++changed;
+				}
+			}
+			return changed;
+		}
+
 		// gLock held: the art, the lights and the globals. Nothing here calls out of this plugin (other plugins' art listeners,
 		// Papyrus, DevBench, the game's magic events): ApplyAll makes those calls once the lock is released - a listener that
 		// took gLock again would deadlock
@@ -1548,13 +1563,7 @@ namespace Plugin
 					++c.light;
 				}
 			}
-			for (const auto& g : gRunesWardGlows) {
-				RE::TESForm* const want = light ? DarkOf(g.light) : g.light;
-				if (g.effect->data.associatedForm != want) {
-					g.effect->data.associatedForm = want;
-					++c.light;
-				}
-			}
+			c.light += DressRunesGlows(light);
 			PublishTheirs();
 			for (auto& [armo, own] : gShields) {
 				auto* want = (CrusaderOn() && gCrusaderEnch) ? gCrusaderEnch : own;
@@ -1870,6 +1879,13 @@ namespace Plugin
 				SKSE::log::info("Legacy Crusader shields: {} worn one(s) of this save follow the switch as it is now", settled);
 			}
 		}
+	}
+
+	void TakeRunesGlows()
+	{
+		std::scoped_lock l{ gLock };
+		gRunesGlowsOurs = true;
+		(void)DressRunesGlows(WardLightOn());
 	}
 
 	bool ApplyAll(const char* a_why)

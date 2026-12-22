@@ -212,6 +212,7 @@ namespace Plugin
 		kOff = 2,
 	};
 	void                    StartDomeLights();                                                 // data load, after MakeArt
+	void                    TakeRunesGlows();                                                  // data load, after StartDomeLights: our lights run, so Strange Runes' ward glow goes dark
 	void                    HangLightsAgain() noexcept;                                        // any thread: a loading screen ended - every light of ours is made again
 	void                    DropLightsForLoad(bool a_saveLoading) noexcept;                    // main thread, SKSE's pre-load (true) and new game: every hold let go in the old world
 	void                    SaveLoaded() noexcept;                                             // main thread, SKSE's post-load (worked or not): rounds run again
