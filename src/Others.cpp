@@ -257,12 +257,12 @@ namespace Plugin
 		// each caster slot's calls since start, for devbench: which route made a caster's casting light
 		std::array<std::atomic<std::uint32_t>, 0x20> gSlotCalls{};
 
-		template <std::size_t Slot>
+		template <std::size_t Slot, class... Args>
 		struct CasterHook
 		{
-			static void thunk(RE::ActorMagicCaster* a_self)
+			static void thunk(RE::ActorMagicCaster* a_self, Args... a_args)
 			{
-				func(a_self);
+				func(a_self, a_args...);
 				gSlotCalls[Slot & 0x1F].fetch_add(1, std::memory_order_relaxed);
 				if (a_self->actor) {
 					const FrameCost::Scope cost{ 3, "a caster's cast ends or his spell changes (each)" };
@@ -558,7 +558,7 @@ namespace Plugin
 		CasterHook<0x11>::Install();
 		CasterHook<0x12>::Install();
 		// slot 0x1A reaches 0x1406c4cb0 too (34165), which makes the caster's casting light: a round after it culls that light
-		CasterHook<0x1A>::Install();
+		CasterHook<0x1A, RE::BGSLoadGameBuffer*>::Install();
 		if (!REL::Module::IsVR()) {
 			HerDraw::Install();
 		}

@@ -346,6 +346,17 @@ namespace Plugin
 		// menu sets a light only on a ward effect that has one, so its next pick still lands, and the art check notes it (gLock)
 		std::unordered_map<const RE::TESObjectLIGH*, RE::TESObjectLIGH*> gDark;
 
+		// Strange Runes' second light on every cast ward: a Light effect of its own on the caster, blue or amber whatever the ward's color,
+		// up half a second before our dome's light and a moment after it. It wears its light's dark copy while Ward light is on (gLock)
+		struct RunesWardGlow
+		{
+			RE::EffectSetting* effect{ nullptr };
+			RE::TESObjectLIGH* light{ nullptr };  // the one it loaded with
+		};
+		std::vector<RunesWardGlow> gRunesWardGlows;
+		bool                       gRunesGlowsOurs = false;  // our own ward lights run: before that, and after a load work that stopped, the glows stay as they are (gLock)
+		std::atomic_bool           gWardLight{ false };      // Ward light as the last apply put it on
+
 		// the Other mods' wards list, made once on the main thread when the wards are found (the menu draws on the render thread; gLock)
 		std::vector<WardMod> gWardMods;
 		std::vector<WardMod> ReadWardMods();
@@ -1076,7 +1087,21 @@ namespace Plugin
 				}
 			}
 			DarkOf(RE::TESForm::LookupByEditorID<RE::TESObjectLIGH>("MagicLightFireInHand"));
-			SKSE::log::info("wards: {} dark copies of Strange Runes' ward lights made", gDark.size());
+			gRunesWardGlows.clear();
+			// by name first: where a patch made Strange Runes a light plugin, these ids run past its range into another mod's records
+			constexpr std::array<std::pair<RE::FormID, const char*>, 4> kGlows{ { { 0x0F14B9, "po3_RUNE_WardBlueDummy" }, { 0x0FB6C5, "po3_RUNE_WardAmberDummy" },
+				{ 0x1BBD74, "po3_RUNE_WardBlueDummyFF" }, { 0x1BBD73, "po3_RUNE_WardAmberDummyFF" } } };
+			for (const auto& [id, name] : kGlows) {
+				auto* effect = RE::TESForm::LookupByEditorID<RE::EffectSetting>(name);
+				if (!effect && dh && !dh->LookupLoadedLightModByName("StrangeRunes.esp")) {
+					effect = dh->LookupForm<RE::EffectSetting>(id, "StrangeRunes.esp");
+				}
+				auto* form = effect && effect->GetArchetype() == RE::EffectSetting::Archetype::kLight ? effect->data.associatedForm : nullptr;
+				if (auto* light = form ? form->As<RE::TESObjectLIGH>() : nullptr; light && DarkOf(light)) {
+					gRunesWardGlows.push_back({ effect, light });
+				}
+			}
+			SKSE::log::info("wards: {} dark copies of Strange Runes' ward lights made, {} ward glow effects of its own found", gDark.size(), gRunesWardGlows.size());
 		}
 		gShieldEntries = std::move(entries);
 		gTargets = std::move(found);
@@ -1427,6 +1452,21 @@ namespace Plugin
 			bool                                         light = false, use360 = false, unlocked = false;
 		};
 
+		// gLock held: Strange Runes' ward glows dark while Ward light is on, their own light else. -> how many changed. Nothing in it can
+		// throw: a glow is in the list only once its dark copy is made (FindWards), so DarkOf only looks it up
+		std::size_t DressRunesGlows(bool a_light)
+		{
+			std::size_t changed = 0;
+			for (const auto& g : gRunesWardGlows) {
+				RE::TESForm* const want = a_light && gRunesGlowsOurs ? DarkOf(g.light) : g.light;
+				if (g.effect->data.associatedForm != want) {
+					g.effect->data.associatedForm = want;
+					++changed;
+				}
+			}
+			return changed;
+		}
+
 		// gLock held: the art, the lights and the globals. Nothing here calls out of this plugin (other plugins' art listeners,
 		// Papyrus, DevBench, the game's magic events): ApplyAll makes those calls once the lock is released - a listener that
 		// took gLock again would deadlock
@@ -1525,6 +1565,10 @@ namespace Plugin
 					++c.light;
 				}
 			}
+			// these two with nothing between them that can throw: an apply that stops earlier leaves both as they were, so our hand light
+			// never goes out with Strange Runes' glow still dark
+			gWardLight.store(light, std::memory_order_relaxed);
+			c.light += DressRunesGlows(light);
 			PublishTheirs();
 			for (auto& [armo, own] : gShields) {
 				auto* want = (CrusaderOn() && gCrusaderEnch) ? gCrusaderEnch : own;
@@ -1841,6 +1885,15 @@ namespace Plugin
 			}
 		}
 	}
+
+	void TakeRunesGlows()
+	{
+		std::scoped_lock l{ gLock };
+		gRunesGlowsOurs = true;
+		(void)DressRunesGlows(WardLightApplied());
+	}
+
+	bool WardLightApplied() noexcept { return gWardLight.load(std::memory_order_relaxed); }
 
 	bool ApplyAll(const char* a_why)
 	{

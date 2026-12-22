@@ -233,6 +233,7 @@ namespace
 			throw;
 		}
 		StartDomeLights();
+		TakeRunesGlows();
 		GameEvents::Register();
 		SKSE::log::info("{}", Translation::Load("DynamicWards"));
 		RegisterMenu();

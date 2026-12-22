@@ -598,6 +598,8 @@ namespace Plugin
 	// the same numbers as Illuminated's LightMath.h
 	inline constexpr std::uint32_t kIslFlag = 1u << 10;
 	inline constexpr std::uint32_t kIslInitialised = 1u << 8;
+	// the color is used as it is: without it Open Shaders' Linear Lighting converts it a second time
+	inline constexpr std::uint32_t kIslLinear = 1u << 11;
 	inline constexpr float         kCutoffK = 3918.88f;
 	inline constexpr float         kLowestCutoff = 0.01f, kHighestCutoff = 0.99f;
 
@@ -613,9 +615,9 @@ namespace Plugin
 	[[nodiscard]] inline std::array<std::uint32_t, 3> LlfWords(bool a_inverseSquare, float a_cutoff) noexcept
 	{
 		if (!a_inverseSquare) {
-			return { kIslInitialised, 0u, 0u };
+			return { kIslInitialised | kIslLinear, 0u, 0u };
 		}
-		return { kIslFlag | kIslInitialised, std::bit_cast<std::uint32_t>(a_cutoff), 0u };
+		return { kIslFlag | kIslInitialised | kIslLinear, std::bit_cast<std::uint32_t>(a_cutoff), 0u };
 	}
 
 	// one sRGB channel (0-1) as linear light

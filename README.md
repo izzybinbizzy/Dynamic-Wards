@@ -31,6 +31,9 @@ every character's graph events through the sink in his own vtable follows
 [TK Dodge RE](https://github.com/max-su-2019/TK_Dodge_RE) by max-su-2019 (MIT); ours is written from the game's own call.
 
 ## Third-party files
+`src/ReticleArcsAPI.h` is Reticle Arcs' add-on interface by Chiktabba, MIT licensed (the notice at its top), copied
+unchanged. Reticle Arcs is not required.
+
 `src/DevBenchAPI.h` and `src/DevBenchAPI.cpp` are devbench's own interface files, MIT licensed by
 their author (see `src/DevBenchAPI.LICENSE.txt`) and copied unchanged. devbench is not required.
 
